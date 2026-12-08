@@ -1,9 +1,9 @@
 import { jsMessages as messages } from '@i18n/js-messages';
 import { computePhash, computeFilePhash, openDownloadWriter, wrapUngzip, DownloadWriter } from './common';
+import { pubkeyFolderName } from '../common/identity';
 
 export function getPubkeyFolderName(pubkey: string): string {
-  const safe = pubkey.replace(/[+/=]/g, m => m === '+' ? '-' : m === '/' ? '_' : '');
-  return 'P-' + safe.slice(0, 13);
+  return pubkeyFolderName(pubkey);
 }
 
 function sanitizeFileName(note: string): string {
@@ -684,7 +684,8 @@ export class GoogleDriveManager {
     pubkey: string,
     salt: string,
     description: string,
-    onProgress?: (uploaded: number, total: number) => void
+    onProgress?: (uploaded: number, total: number) => void,
+    encryptPub?: string
   ): Promise<string> {
     const { createXPush, streamCipherTotalSize, STREAM_PLAIN_CHUNK, isTextMime } = await import('./stream-crypt');
     await this.ensureAuthorized();
@@ -717,7 +718,7 @@ export class GoogleDriveManager {
     // gzip 后密文长度未知：中间块用 /*，末块写真实 total
     const knownTotal = zipFirst ? -1 : streamCipherTotalSize(file.size);
     const progressTotal = knownTotal >= 0 ? knownTotal : file.size;
-    const { prefixAndEncHead, push } = await createXPush(ec, pubkey, salt, zipFirst);
+    const { prefixAndEncHead, push } = await createXPush(ec, pubkey, salt, zipFirst, encryptPub || pubkey);
 
     const ALIGN = 256 * 1024;
     let pending: Uint8Array[] = [];
@@ -830,12 +831,13 @@ export class GoogleDriveManager {
     salt: string,
     driveName: string,
     smallFt: 'B' | 'F',
-    onProgress?: (uploaded: number, total: number) => void
+    onProgress?: (uploaded: number, total: number) => void,
+    encryptPub?: string
   ): Promise<string> {
     const { isLargeFile } = await import('./stream-crypt');
     if (isLargeFile(file)) {
       const desc = JSON.stringify({ note: driveName, ft: 'X' });
-      return this.saveBackupStream(ec, file, pubkey, salt, desc, onProgress);
+      return this.saveBackupStream(ec, file, pubkey, salt, desc, onProgress, encryptPub);
     }
     // 小文件：hash-wasm 算内容 phash，已存在则不加密不上传
     const phash = await computeFilePhash(ec, file, salt);
@@ -846,11 +848,11 @@ export class GoogleDriveManager {
     const { encryptFileContent, encryptFileContentBinary } = await import('./common');
     const fileBytes = new Uint8Array(await file.arrayBuffer());
     if (smallFt === 'B') {
-      const ciphertext = await encryptFileContentBinary(ec, fileBytes, pubkey, salt);
+      const ciphertext = await encryptFileContentBinary(ec, fileBytes, pubkey, salt, encryptPub);
       const desc = JSON.stringify({ note: driveName, ft: 'B' });
       return this.saveBackup(ec, driveName, ciphertext, pubkey, salt, desc, phash);
     }
-    const ciphertext = await encryptFileContent(ec, fileBytes, pubkey, salt);
+    const ciphertext = await encryptFileContent(ec, fileBytes, pubkey, salt, encryptPub);
     const desc = JSON.stringify({ note: driveName, ft: 'F' });
     return this.saveBackup(ec, driveName, ciphertext, pubkey, salt, desc, phash);
   }
@@ -871,7 +873,7 @@ export class GoogleDriveManager {
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const {
-        createXPull, X_HEAD_TOTAL, STREAM_ABYTES, isXPrefix,
+        createXPull, STREAM_ABYTES, streamPrefixHeadTotal,
       } = await import('./stream-crypt');
       await this.ensureAuthorized();
       const response = await this.driveFetch(`/files/${fileId}?alt=media`);
@@ -904,14 +906,22 @@ export class GoogleDriveManager {
         return chunk;
       };
 
-      const prefixAndEncHead = await readExact(X_HEAD_TOTAL);
-      if (prefixAndEncHead.length < X_HEAD_TOTAL || !isXPrefix(prefixAndEncHead)) {
-        throw new Error('Invalid X. ciphertext');
+      const magic = await readExact(2);
+      let headTotal: number;
+      try {
+        headTotal = streamPrefixHeadTotal(magic);
+      } catch {
+        throw new Error('Invalid stream ciphertext');
       }
+      const rest = await readExact(headTotal - 2);
+      if (rest.length < headTotal - 2) throw new Error('Invalid stream ciphertext');
+      const prefixAndEncHead = new Uint8Array(headTotal);
+      prefixAndEncHead.set(magic, 0);
+      prefixAndEncHead.set(rest, 2);
       const { update, final, isZip } = await createXPull(ec, privkey, pubkey, salt, prefixAndEncHead);
       out = wrapUngzip(sink, isZip);
 
-      const bodyTotal = total > 0 ? Math.max(0, total - X_HEAD_TOTAL) : 0;
+      const bodyTotal = total > 0 ? Math.max(0, total - headTotal) : 0;
       const CHUNK = 1024 * 1024;
 
       if (bodyTotal > 0) {
@@ -993,11 +1003,9 @@ export class GoogleDriveManager {
     }
 
     const buffer = new Uint8Array(await response.arrayBuffer());
-    // Detect B. binary format: 0x42='B', 0x2E='.'
-    if (buffer.length >= 2 && buffer[0] === 0x42 && buffer[1] === 0x2E) {
-      return buffer;
-    }
-    if (buffer.length >= 2 && buffer[0] === 0x58 && buffer[1] === 0x2E) {
+    // B./B: X./X: P./P: are binary. '.' is the old wrap, ':' is the salt wrap.
+    if (buffer.length >= 2 && (buffer[1] === 0x2e || buffer[1] === 0x3a) &&
+        (buffer[0] === 0x42 || buffer[0] === 0x58 || buffer[0] === 0x50)) {
       return buffer;
     }
     return new TextDecoder().decode(buffer).trim();
@@ -1214,8 +1222,46 @@ export class GoogleDriveManager {
     return (data.files && data.files.length > 0) ? data.files[0] : null;
   }
 
-  private async ensurePubkeyFolder(pubkey: string): Promise<string> {
-    const folderName = getPubkeyFolderName(pubkey);
+  /** Rename the old P- folder onto the name stored in the bookmark. Missing source is a no-op. */
+  async renameFolderByName(fromName: string, toName: string): Promise<void> {
+    if (!fromName || !toName || fromName === toName) return;
+    await this.ensureAuthorized();
+    const root = await this.ensureRootFolder();
+    await this.renameChildFolder(root, fromName, toName);
+  }
+
+  /** Rename only when that Drive root already exists. Does not create an empty root. */
+  async renameFolderIfPresent(fromName: string, toName: string): Promise<void> {
+    if (!fromName || !toName || fromName === toName) return;
+    await this.ensureAuthorized();
+    const root = await this.findRootFolder();
+    if (!root) return;
+    await this.renameChildFolder(root, fromName, toName);
+  }
+
+  async renameInRoots(fromName: string, toName: string, roots: string[]): Promise<void> {
+    await this.ensureAuthorized();
+    const saved = this.folderName;
+    try {
+      for (const name of roots) {
+        this.folderName = name;
+        await this.renameFolderIfPresent(fromName, toName);
+      }
+    } finally {
+      this.folderName = saved;
+    }
+  }
+
+  private async findChildFolderId(parentId: string, name: string): Promise<string | null> {
+    const query = `name='${escapeDriveQuery(name)}' and mimeType='${GDRIVE_FOLDER_MIME}' and trashed=false and '${parentId}' in parents`;
+    const response = await this.driveFetch(`/files?q=${encodeURIComponent(query)}&fields=files(id,name)`);
+    if (!response.ok) throw new Error('Failed to find folder');
+    const data = await response.json();
+    return data.files && data.files.length > 0 ? data.files[0].id as string : null;
+  }
+
+  private async ensurePubkeyFolder(pubkeyOrFolder: string): Promise<string> {
+    const folderName = pubkeyOrFolder.includes('-') ? pubkeyOrFolder : getPubkeyFolderName(pubkeyOrFolder);
     const ipasteFolderId = await this.ensureRootFolder();
 
     // Check if folder exists in ipaste root
@@ -1237,13 +1283,30 @@ export class GoogleDriveManager {
     return folder.id;
   }
 
-  private async ensureRootFolder(): Promise<string> {
+  private async renameChildFolder(rootId: string, fromName: string, toName: string): Promise<void> {
+    const oldId = await this.findChildFolderId(rootId, fromName);
+    if (!oldId) return;
+    const newId = await this.findChildFolderId(rootId, toName);
+    // 目标目录已经是另一个文件夹时跳过改名，不中断书签切换。
+    if (newId) return;
+    const resp = await this.driveFetch(`/files/${oldId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: toName }),
+    });
+    if (!resp.ok) throw new Error('Failed to rename Drive folder');
+  }
+
+  private async findRootFolder(): Promise<string | null> {
     const response = await this.driveFetch(`/files?q=name='${this.folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false&fields=files(id,name)`);
     if (!response.ok) throw new Error(`Failed to find ${this.folderName} folder`);
     const data = await response.json();
-    if (data.files && data.files.length > 0) {
-      return data.files[0].id;
-    }
+    return data.files && data.files.length > 0 ? data.files[0].id : null;
+  }
+
+  private async ensureRootFolder(): Promise<string> {
+    const existing = await this.findRootFolder();
+    if (existing) return existing;
     const createResp = await this.driveFetch('/files', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1260,4 +1323,30 @@ export class GoogleDriveManager {
     }
     return 'Google Drive: Not connected';
   }
+}
+
+const SWITCH_CLIENT_ID = '181745577501-dj4fpc5lks5seruejnh7ftkvkv4odgit.apps.googleusercontent.com';
+let switchManager: GoogleDriveManager | null = null;
+
+function switchDrive(): GoogleDriveManager {
+  if (!switchManager) switchManager = new GoogleDriveManager(SWITCH_CLIENT_ID);
+  return switchManager;
+}
+
+let driveAuth: Promise<void> | null = null;
+
+/** Start Google authorization synchronously from a click, before any await. */
+export function beginDriveAuth(): Promise<void> {
+  if (!driveAuth) {
+    driveAuth = switchDrive().authorize().catch((error) => {
+      driveAuth = null;
+      throw error;
+    });
+  }
+  return driveAuth;
+}
+
+/** Rename an existing P- folder under both ipaste and webecc roots. Missing roots are skipped. */
+export async function renameLegacyDriveFolders(fromName: string, toName: string): Promise<void> {
+  await switchDrive().renameInRoots(fromName, toName, ['ipaste', 'webecc']);
 }

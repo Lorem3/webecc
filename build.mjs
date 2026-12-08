@@ -77,6 +77,7 @@ async function buildTSCore() {
   mkdirp('tmp');
   const srcFiles = [
     'src/common/x25519.ts',
+    'src/common/p521.ts',
     'src/common/ec-new.ts',
   ];
   const compiled = [];
@@ -98,6 +99,7 @@ async function buildTSLegacy() {
   mkdirp('tmp');
   const srcFiles = [
     'src/common/x25519.ts',
+    'src/common/p521.ts',
     'src/common/ec.ts',
   ];
   const compiled = [];

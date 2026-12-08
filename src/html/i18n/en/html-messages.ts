@@ -75,7 +75,7 @@ export const htmlMessages: HtmlMessages = {
   aboutTitle: 'About',
   aboutProjectLink: 'Project on GitHub',
   aboutFormatLink: 'Format specification',
-  aboutIntro: 'This page uses Curve25519 elliptic curve for encryption. All operations are performed locally.\n\nDue to Curve25519 format requirements, see D. J. Bernstein\'s article for details. For example:\n0DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n1DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\nThese actually correspond to the same key.',
+  aboutIntro: 'New encryption on this page uses P-521. Older Curve25519 ciphertext still decrypts. All operations stay in the browser.\n\nCurve25519 private keys have a format constraint; see D. J. Bernstein. For example:\n0DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n1DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\nThose are the same legacy private key.',
   browserTitle: 'Browser Requirements',
   browserThBrowser: 'Browser',
   browserThVersion: 'Version',

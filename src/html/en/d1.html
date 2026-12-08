@@ -33,7 +33,7 @@
 
 <h1 id="-">Security</h1>
 <ul>
-<li>Content is encrypted with <strong>Curve25519 + AES-GCM-256 double-layer encryption</strong> before upload</li>
+<li>Content is encrypted with <strong>P-521 + AES-GCM-256</strong> before upload. Older Curve25519 ciphertext still decrypts.</li>
 <li>The CloudFlare D1 owner, administrators, and any third party cannot decrypt or view the plaintext</li>
 <li>Decryption requires both the <strong>private key / passphrase</strong> and <strong>SALT</strong> — either one alone is insufficient</li>
 <li>CloudFlare only serves as a ciphertext storage medium and does not participate in encryption or decryption</li>
@@ -41,8 +41,8 @@
 
 <h1 id="-">Encryption Process</h1>
 <p>When saving to D1, plaintext undergoes two layers of encryption:</p>
-<h2 id="-">Layer 1: Curve25519 Encryption</h2>
-<p>The user's public key is used to Curve25519-encrypt the plaintext, producing ciphertext.<br>Decrypting this layer requires the corresponding <strong>private key</strong> (derived from the passphrase via PBKDF2).</p>
+<h2 id="-">Layer 1: P-521 encryption</h2>
+<p>The user's P-521 public key encrypts the plaintext. Older ciphertext whose ephemeral public key is 32 bytes still decrypts with Curve25519.<br>Decrypting this layer requires the corresponding <strong>private key</strong> (derived from the passphrase via PBKDF2).</p>
 <blockquote>
 <p><strong>Note:</strong> The private key and passphrase are not stored locally and are not included in the bookmark URL. Please keep them safe. If forgotten, stored data will be <strong>permanently lost and unrecoverable</strong>.</p>
 </blockquote>

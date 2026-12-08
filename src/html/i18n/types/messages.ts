@@ -103,6 +103,18 @@ export interface JsMessages {
   errEmptyFile: string;
   errEmptyPhrase: string;
   errPubkeyMismatchPhrase: string;
+  errNeedP521Phrase: string;
+  upgradeBanner: string;
+  upgradeFromKey: string;
+  upgradeAction: string;
+  upgradeDialogTitle: string;
+  upgradeDialogBody: string;
+  upgradeDialogBodyKey: string;
+  upgradeDialogAction: string;
+  upgradeDialogLater: string;
+  upgradeDialogWorking: string;
+  upgradeDialogPhrase: string;
+  upgradeDone: string;
   errEmptyPubkey: string;
   errNeedBookmark: string;
   bookmarkHint: string;

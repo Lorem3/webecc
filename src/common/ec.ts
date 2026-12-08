@@ -1,4 +1,13 @@
 
+declare const P521: {
+    keyPairFromX25519Private(priv32: Uint8Array): Promise<{ public: Uint8Array; scalar: Uint8Array }>
+    keyPairFromScalar(scalar: Uint8Array): Promise<{ public: Uint8Array; scalar: Uint8Array }>
+    keyPairFromMaterial(material: Uint8Array): Promise<{ public: Uint8Array; scalar: Uint8Array }>
+    generateEphemeral(): Promise<{ public: Uint8Array; scalar: Uint8Array }>
+    generateKeyPair(): Promise<{ public: Uint8Array; scalar: Uint8Array }>
+    sharedKey(scalar: Uint8Array, publicKey: Uint8Array): Promise<Uint8Array>
+}
+
 const ECC = (function () {
 
 var subtle = crypto.subtle
@@ -140,23 +149,55 @@ class EC{
         }
         return base64js.toByteArray(str)
     }
-    async generateNewKeyPair(seckey ?:string): Promise<{private:string,public:string}>{
-        let a = null
-        if (seckey) {
-            a = this.base64Decode(seckey)
-            if (a?.length != 32) {
-                throw "private key length must be 32"
-            }
-        }else{
-            a = await this.genRandomKeyBuffer();
+    packP521(p521: { public: Uint8Array; scalar: Uint8Array }) {
+        const out = {
+            public: base64js.fromByteArray(p521.public),
+            publicX25519: "",
+            private: base64js.fromByteArray(p521.scalar),
+        };
+        p521.scalar.fill(0);
+        return out;
+    }
+    /** 32 bytes keeps the old X25519 key. 66 bytes is a P-521 scalar. 72 bytes is reduced into one. */
+    async keyPairFromSeed(seed: Uint8Array): Promise<{private:string,public:string,publicX25519:string}> {
+        if (seed.length === 72) {
+            const p521 = await P521.keyPairFromMaterial(seed);
+            seed.fill(0);
+            return this.packP521(p521);
         }
-
-        let kp = await X25519.generateKeyPair(a);
-        let kp2 = {
-            public:base64js.fromByteArray(kp.public),
-            private:base64js.fromByteArray(kp.private)
+        const saved = base64js.fromByteArray(seed);
+        seed.fill(0);
+        return this.generateNewKeyPair(saved);
+    }
+    async generateNewKeyPair(seckey ?:string): Promise<{private:string,public:string,publicX25519:string}>{
+        if (!seckey) {
+            return this.packP521(await P521.generateKeyPair());
         }
-        return kp2
+        const raw = this.base64Decode(seckey);
+        try {
+            if (raw.length === 66) return this.packP521(await P521.keyPairFromScalar(raw));
+            if (raw.length !== 32) throw "private key length must be 32 or 66";
+            const kp = await X25519.generateKeyPair(raw);
+            const p521 = await P521.keyPairFromX25519Private(kp.private);
+            const out = {
+                public: base64js.fromByteArray(p521.public),
+                publicX25519: base64js.fromByteArray(kp.public),
+                private: base64js.fromByteArray(kp.private),
+            };
+            p521.scalar.fill(0);
+            return out;
+        } finally {
+            raw.fill(0);
+        }
+    }
+    pubKind(b64:string): "x25519" | "p521" {
+        let b = this.base64Decode(b64);
+        if (b.length === 32) return "x25519";
+        if (b.length === 133 && b[0] === 0x04) return "p521";
+        throw "pubkey length error";
+    }
+    bookmarkMatches(kp:{public:string, publicX25519:string}, bookmark:string): boolean {
+        return this.pubKind(bookmark) === "x25519" ? kp.publicX25519 === bookmark : kp.public === bookmark;
     }
     async decrypt(privateKeyB64:string,data:Uint8Array){
         let byte0 = data[0]
@@ -170,23 +211,30 @@ class EC{
         let isZip  = useSha ? ((byte0 & 0x01) === 0) : (byte0 === 4)
         let format:0|1 = useSha ? 1 : 0
         let type = isNew ? (isZip ? 4 : 5) : byte0
-        if (data.length < 88) {
+        if (data.length < 8) {
             throw "data too short"
         }
         let privateKey = base64js.toByteArray(privateKeyB64);
-        if (privateKey.length != 32) {
-            throw "privateKey length must be 32"
+        if (privateKey.length !== 32 && privateKey.length !== 66) {
+            throw "privateKey length must be 32 or 66"
         }
 
-        let iv = data.subarray(8,24)
-        let mac = data.subarray(24,56);
-        let tmpPub = data.subarray(56,88);
-        let enc = data.subarray(88)
-        let dh = await X25519.sharedKey(privateKey,tmpPub);
+        let ivLen = data[2] | (data[3] << 8)
+        let macLen = data[4] | (data[5] << 8)
+        let pubLen = data[6] | (data[7] << 8)
+        if (ivLen !== 12 && ivLen !== 16) throw "invalid iv length"
+        if (macLen !== 32) throw "invalid mac length"
+        if (pubLen !== 32 && pubLen !== 133) throw "invalid pubkey length"
+        if (!useSha && pubLen !== 32) throw "invalid pubkey length"
+        if (data.length < 8 + ivLen + macLen + pubLen) throw "data too short"
 
-        let kp = await X25519.generateKeyPair(privateKey);
-        let hash64 = new Uint8Array(64);
-        await this.hashDH(dh,kp.public,tmpPub,hash64,format);
+        let iv = data.subarray(8, 8 + ivLen)
+        let macStart = 8 + ivLen
+        let mac = data.subarray(macStart, macStart + macLen);
+        let pubStart = macStart + macLen
+        let tmpPub = data.subarray(pubStart, pubStart + pubLen);
+        let enc = data.subarray(pubStart + pubLen)
+        let hash64 = await this.dhHash(privateKey, tmpPub, format);
 
         let macData = new Uint8Array(iv.length + tmpPub.length + enc.length)
         macData.set(iv,0)
@@ -208,7 +256,12 @@ class EC{
         }
 
 
-        let dec = await this.aesDecrypt(hash64.subarray(0,32),iv,enc);
+        let dec: Uint8Array
+        if (ivLen === 12) {
+            dec = await this.aesGcmDecrypt(hash64.subarray(0,32),iv,enc);
+        } else {
+            dec = await this.aesDecrypt(hash64.subarray(0,32),iv,enc);
+        }
 
         if (type == 4) {
 
@@ -219,14 +272,11 @@ class EC{
     }
 
     private async hashDH(dh:Uint8Array,pub1:Uint8Array,pub2:Uint8Array,dh64:Uint8Array,format:0|1 = 0){
-
-        let shared96 = new Uint8Array(96)
-        dh.forEach((e ,i)=>{
-            shared96[i] = e;
-        })
-        /// compare pub
+        if (pub1.length !== pub2.length) throw "pubkey length error";
+        let shared = new Uint8Array(dh.length + pub1.length + pub2.length)
+        shared.set(dh, 0)
         let flag = 0;
-        for (let i = 31; i >= 0; --i) {
+        for (let i = pub1.length - 1; i >= 0; --i) {
             const element = pub1[i];
             const element2 = pub2[i];
             if (element < element2) {
@@ -238,32 +288,46 @@ class EC{
             }
         }
         if (flag == -1) {
-            pub1.forEach((e ,i)=>{
-                shared96[i + 32] = e;
-            })
-            pub2.forEach((e ,i)=>{
-                shared96[i + 64] = e;
-            })
+            shared.set(pub1, dh.length)
+            shared.set(pub2, dh.length + pub1.length)
         }else{
-            pub2.forEach((e ,i)=>{
-                shared96[i + 32] = e;
-            })
-            pub1.forEach((e ,i)=>{
-                shared96[i + 64] = e;
-            })
+            shared.set(pub2, dh.length)
+            shared.set(pub1, dh.length + pub1.length)
         }
 
         let r:Uint8Array
         if (format == 1) {
-            r = await this.sha512(shared96)
+            r = await this.sha512(shared)
         } else {
             let b2b = blake2b.blake2bInit(64);
-            blake2b.blake2bUpdate(b2b,shared96)
+            blake2b.blake2bUpdate(b2b,shared)
             r = blake2b.blake2bFinal(b2b)
         }
         r.forEach((e,i)=>{dh64[i] = e});
-        shared96.fill(0);
+        shared.fill(0);
         r.fill(0);
+    }
+    private async dhHash(privateKey:Uint8Array, tmpPub:Uint8Array, format:0|1): Promise<Uint8Array> {
+        let dh: Uint8Array
+        let selfPub: Uint8Array
+        if (tmpPub.length === 32) {
+            if (privateKey.length !== 32) throw "x25519 decrypt needs a 32-byte private key"
+            dh = await X25519.sharedKey(privateKey, tmpPub)
+            selfPub = (await X25519.generateKeyPair(privateKey)).public
+        } else if (tmpPub.length === 133 && tmpPub[0] === 0x04) {
+            const kp = privateKey.length === 66
+                ? await P521.keyPairFromScalar(privateKey)
+                : await P521.keyPairFromX25519Private(privateKey)
+            dh = await P521.sharedKey(kp.scalar, tmpPub)
+            selfPub = kp.public
+            kp.scalar.fill(0)
+        } else {
+            throw "invalid pubkey length"
+        }
+        let hash64 = new Uint8Array(64);
+        await this.hashDH(dh, selfPub, tmpPub, hash64, format);
+        dh.fill(0);
+        return hash64;
     }
     async encrypt(pubBase64:string,data:Uint8Array,zipFirst:boolean = true,format:0|1 = 1){
         if (zipFirst) {
@@ -278,16 +342,16 @@ class EC{
 
     private async _encrypt(pubBase64:string,data:Uint8Array,isZipData:boolean = true,format:0|1 = 1){
         let pubKey = base64js.toByteArray(pubBase64);
-        if (pubKey.length != 32) {
-            throw "pubkey length error"
+        if (pubKey.length != 133 || pubKey[0] !== 0x04) {
+            throw "pubkey must be P-521"
         }
-        let a = await this.genRandomKeyBuffer(32);
-        let kp = await X25519.generateKeyPair(a);
-        let dh = await X25519.sharedKey(kp.private,pubKey);
+        let kp = await P521.generateEphemeral();
+        let dh = await P521.sharedKey(kp.scalar, pubKey);
 
         let hash2 = new Uint8Array(64);
         await this.hashDH(dh,pubKey,kp.public,hash2,format)
-        kp.private.fill(0)
+        kp.scalar.fill(0)
+        dh.fill(0)
 
         let key = hash2.subarray(0,32)
         let iv = await crypto.getRandomValues(new Uint8Array(16))
@@ -315,8 +379,8 @@ class EC{
         result[3]= 0;
         result[4]= 32;
         result[5]= 0;
-        result[6]= 32;
-        result[7]= 0;
+        result[6]= tmpPub.length & 0xff;
+        result[7]= (tmpPub.length >> 8) & 0xff;
 
 
         let start = 8;
@@ -339,6 +403,10 @@ class EC{
         let keyObj = await subtle.importKey('raw',key,'AES-CBC',false,['decrypt']);
 
         return  new Uint8Array(await subtle.decrypt(p,keyObj,data));
+    }
+    async aesGcmDecrypt(key:Uint8Array,iv:Uint8Array,data:Uint8Array):Promise<Uint8Array>{
+        let keyObj = await subtle.importKey('raw',key,'AES-GCM',false,['decrypt']);
+        return new Uint8Array(await subtle.decrypt({name:'AES-GCM',iv},keyObj,data));
     }
     async aesEncrypt(key:Uint8Array,iv:Uint8Array,data:Uint8Array):Promise<Uint8Array>{
         let p = {

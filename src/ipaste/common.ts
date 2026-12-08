@@ -1,4 +1,7 @@
 import { jsMessages as messages } from '@i18n/js-messages';
+import { sealLegacyPub, openLegacyPub, driveFolderName, renameOntoSaltFolder, isX25519Pub, layerIdentity, legacyRecord, wrapUsesSalt, type LegacyBookmark } from '../common/identity';
+import { showSwitchBookmarkDialog, showUpgradeReminder } from '../common/upgrade-dialog';
+import { beginDriveAuth, renameLegacyDriveFolders } from './gdrive';
 import { collectFromDataTransfer, collectFromFileList, FolderFile } from './folder';
 
 // --- Constants ---
@@ -9,8 +12,18 @@ export const KDF_V2 = {
   iterations: 210000,
 } as const;
 
+/** 新书签。PBKDF2 出 72 字节，再归约成 66 字节 P-521 私钥。 */
+export const KDF_V3 = {
+  ver: "3.0",
+  hash: "SHA-512",
+  iterations: 210000,
+} as const;
+
 export const WEB_PRIVATE = "yNmVrcoS5D4xMTvjAPSkZe57HZqPZoIUxznm+SqWKFo=";
+/** 旧 #data= 书签的 X25519 公钥。新书签改用 WEB_P521_PUBLIC。解密旧链接仍用 WEB_PRIVATE。 */
 export const WEB_PUBLIC = "dTj41nmwoLcguLpM9AntyKgg67xx6K4UAxc27CLIcFw=";
+export const WEB_P521_PRIVATE = "eCMdxvFCqvyE1yECRhovT5OETEGcNxJuc11PXVaSKnc=";
+export const WEB_P521_PUBLIC = "BACz50eLsmuvXvLNtLavMmgXm4vrY0jS7mvzrBIv7ilTSfD1R062npjjOu2PMXuFNtXfGCos1du2ldHGA/8keOLuhgHT3HWG5lYx9hEOx2Ut9iTQqBc7asajtSPqiDYqXPRWxnXHlXkXcMb8R+tdN0MnJ2pRqqQdfQnSolHpdC+FC5gb9A==";
 
 // --- D1 init 标记（本地缓存，避免重复 /init） ---
 
@@ -68,6 +81,17 @@ export interface InputData {
   kdfIterations?: number;
   type?: 'phrase' | 'pubkey';
   private?: string;
+  /** 升级前的 X25519 公钥。只在还没封进 legacy.pubEnc 时出现。点号前缀的旧数据用它。 */
+  legacyPub?: string;
+  /** 转换后的旧公钥密文和旧 D1 索引。全新书签没有这一层。 */
+  legacy?: LegacyBookmark;
+  /** 旧写法，只读。新转换写到 legacy。 */
+  legacyPubEnc?: string;
+  d1Key?: string;
+  d1Secret?: string;
+  /** 旧书签里可能残留的文件夹名。只作为改名来源，新书签不再写入。 */
+  driveFolder?: string;
+  driveFrom?: string;
 }
 
 export interface AppState {
@@ -79,6 +103,12 @@ export interface AppState {
   fileCipher: string | Uint8Array | null;
   folderFiles: FolderFile[] | null;
   xFileId: string | null;
+  /** 旧书签身份仍是 25519 公钥时，口令派生出的 P-521 公钥。新加密只用它。 */
+  p521Pub?: string;
+  /** 从 legacy.pubEnc 解开的旧公钥，只放在内存里。 */
+  legacyUnlocked?: string;
+  /** 这次打开里已经把旧文件夹改成 salt 名字。 */
+  driveSettledSalt?: string;
   decryptXFile: ((
     privkey: string,
     pubkey: string,
@@ -516,7 +546,7 @@ export async function pbkdf2(
   phrase: string,
   saltStr: string,
   ec: any,
-  kdf?: { hash: string; iterations: number }
+  kdf?: { ver?: string; hash: string; iterations: number }
 ) {
   let substl = crypto.subtle;
   let keyRaw = new TextEncoder().encode(phrase);
@@ -532,11 +562,11 @@ export async function pbkdf2(
     iterations,
     salt: new TextEncoder().encode(saltStr),
   };
-  let af = await substl.deriveBits(pbkdf2Params, key, 256);
+  const bits = kdf?.ver === KDF_V3.ver ? 576 : 256;
+  let af = await substl.deriveBits(pbkdf2Params, key, bits);
   let arrPri = new Uint8Array(af);
-  let bf64 = ec.base64Encode(arrPri);
-  let kp = await ec.generateNewKeyPair(bf64);
-  return kp;
+  if (arrPri.length === 72) return ec.keyPairFromSeed(arrPri);
+  return ec.generateNewKeyPair(ec.base64Encode(arrPri));
 }
 
 export async function generateKeySecret(ec: any, pubkey: string, salt: string): Promise<{ key: string; secret: string }> {
@@ -620,23 +650,212 @@ export async function aesGcmDecrypt(data: Uint8Array, key: CryptoKey): Promise<U
 
 // --- File Encryption/Decryption (F. format) ---
 
-export async function encryptFileContent(ec: any, fileBytes: Uint8Array, pubkey: string, salt: string): Promise<string> {
-  // Layer 1: EC encrypt (same as text, but with file bytes, gzip compressed)
-  let enc = await ec.encrypt(pubkey, fileBytes);
+/** 旧点号数据用的身份。新的冒号数据用 salt，不走这里。 */
+export function cloudIdentity(state: AppState): string {
+  if (state.legacyUnlocked) return state.legacyUnlocked;
+  if (state.G_Input?.legacyPub) return state.G_Input.legacyPub;
+  const pub = state.G_Input?.pubkey || '';
+  return isX25519Pub(pub) ? pub : '';
+}
+
+/** Drive 目录。25519 书签在切换前仍用 P- 名字；其余有 salt 的书签用 salt 派生的 D- 名字。 */
+export function driveFolderOf(state: AppState): Promise<string> {
+  return driveFolderName(state.G_Input);
+}
+
+export async function settleDriveFolder(
+  manager: { isAuthorized(): boolean; renameFolderByName(fromName: string, toName: string): Promise<void> },
+  state: AppState,
+  opts?: { authorize?: boolean },
+): Promise<void> {
+  const input = state.G_Input;
+  if (!input?.salt || !input.pubkey || isX25519Pub(input.pubkey)) return;
+  if (state.driveSettledSalt === input.salt) return;
+  if (!opts?.authorize && !manager.isAuthorized()) return;
+  await renameOntoSaltFolder(input, (from, to) => manager.renameFolderByName(from, to));
+  state.driveSettledSalt = input.salt;
+}
+
+export async function unlockLegacyPub(ec: any, state: AppState, privB64: string): Promise<void> {
+  const enc = legacyRecord(state.G_Input).pubEnc;
+  const salt = state.G_Input?.salt;
+  if (!enc || !salt) return;
+  const old = await openLegacyPub(ec.base64Decode(privB64), salt, enc);
+  const kp = await ec.generateNewKeyPair(privB64);
+  if (kp.publicX25519 !== old) throw new Error(messages.errPubkeyMismatchPrivkey);
+  state.legacyUnlocked = old;
+}
+
+export async function sealBookmark(ec: any, data: InputData, upgraded = false): Promise<string> {
+  const arr = new TextEncoder().encode(JSON.stringify(data));
+  const dataBuff = await ec.encrypt(WEB_P521_PUBLIC, arr);
+  const b64 = ec.base64Encode(dataBuff, 1).replace(/[\r\n]/g, '');
+  const flag = upgraded ? '&upgraded=1' : '';
+  return `${location.origin}${location.pathname}?t=${new Date().toISOString()}${flag}#&data2=${encodeURIComponent(b64)}`;
+}
+
+function mountNotice(text: string, background: string, color: string, border: string): HTMLDivElement | undefined {
+  if (document.getElementById('upgradeBookmark')) return undefined;
+  const box = document.createElement('div');
+  box.id = 'upgradeBookmark';
+  box.style.cssText = `margin:1rem 0;padding:0.75rem 1rem;background:${background};border:1px solid ${border};border-radius:8px;color:${color};`;
+  box.textContent = text;
+  const contain = document.querySelector('.contain');
+  const h1 = contain?.querySelector('h1');
+  if (contain && h1) contain.insertBefore(box, h1.nextSibling);
+  else contain?.prepend(box);
+  return box;
+}
+
+export function consumeUpgradeNotice() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('upgraded') !== '1') return;
+  q.delete('upgraded');
+  const search = q.toString();
+  history.replaceState(null, '', `${location.pathname}${search ? '?' + search : ''}${location.hash}`);
+  mountNotice(messages.upgradeDone, '#e8f5e9', '#1b5e20', '#45b787');
+}
+
+function bookmarkNeedsSeal(state: AppState): boolean {
+  const old = state.G_Input;
+  if (!old?.pubkey || !old.salt) return false;
+  try {
+    if (ecPubIsX25519(old.pubkey)) return true;
+  } catch { /* fall through */ }
+  return !!old.legacyPub && !legacyRecord(old).pubEnc;
+}
+
+function ecPubIsX25519(pub: string): boolean {
+  return isX25519Pub(pub);
+}
+
+function failUpgrade(msg: string): never {
+  throw new Error(msg);
+}
+
+async function upgradeLegacyBookmark(ec: any, state: AppState, btn?: HTMLButtonElement) {
+  const old = state.G_Input;
+  if (!old?.pubkey || !old.salt || btn?.disabled || !bookmarkNeedsSeal(state)) return;
+  const oldPub = old.legacyPub || old.pubkey;
+  if (!isX25519Pub(oldPub)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const phrase = (document.getElementById("keyphrase") as HTMLInputElement)?.value.trim() || "";
+    if (!old.private && !phrase) failUpgrade(messages.errEmptyPhrase);
+    try {
+      await beginDriveAuth();
+    } catch (error) {
+      const msg = (error as Error).message || "";
+      failUpgrade(/authorization|授权/i.test(msg) ? messages.gdriveAuthFailed : msg);
+    }
+    let kp;
+    if (old.private) {
+      kp = await ec.generateNewKeyPair(old.private);
+    } else {
+      const kdf = {
+        hash: old.kdfHash || KDF_V2.hash,
+        iterations: old.kdfIterations || KDF_V2.iterations,
+      };
+      kp = await pbkdf2(phrase, old.salt, ec, kdf);
+    }
+    if (!ec.bookmarkMatches(kp, old.pubkey) || kp.publicX25519 !== oldPub) {
+      failUpgrade(messages.errPubkeyMismatchPhrase);
+    }
+    await renameOntoSaltFolder(old, (from, to) => renameLegacyDriveFolders(from, to), oldPub);
+    const pubEnc = await sealLegacyPub(ec.base64Decode(kp.private), old.salt, oldPub);
+    const { key: d1Key, secret: d1Secret } = await generateKeySecret(ec, oldPub, old.salt);
+    const {
+      private: _priv,
+      legacyPub: _legacy,
+      driveFolder: _driveFolder,
+      driveFrom: _driveFrom,
+      legacyPubEnc: _pubEnc,
+      d1Key: _d1Key,
+      d1Secret: _d1Secret,
+      legacy: _oldLegacy,
+      ...rest
+    } = old;
+    const next: InputData = {
+      ...rest,
+      pubkey: kp.public,
+      legacy: { pubEnc, d1Key, d1Secret },
+    };
+    location.replace(await sealBookmark(ec, next, true));
+  } catch (error) {
+    const msg = (error as Error).message || String(error);
+    if (!document.getElementById("upgradeDriveStatus")) setErrMsg(msg);
+    throw error instanceof Error ? error : new Error(msg);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/** 旧书签不能直接加密。返回 true 表示已提示或正在更新书签链接。 */
+export async function interceptOldBookmarkEncrypt(ec: any, state: AppState): Promise<boolean> {
+  const pub = state.G_Input?.pubkey;
+  if (!pub || !isX25519Pub(pub)) return false;
+  const phrase = (document.getElementById('keyphrase') as HTMLInputElement)?.value.trim() || '';
+  if (!phrase && !state.G_Input?.private) {
+    showLegacyUpgrade(ec, state);
+    return true;
+  }
+  try {
+    beginDriveAuth();
+    await upgradeLegacyBookmark(ec, state);
+  } catch { /* 弹框或 alert 已提示 */ }
+  return true;
+}
+
+function showLegacyUpgrade(ec: any, state: AppState) {
+  if (!bookmarkNeedsSeal(state)) return;
+  const fromKey = !!state.G_Input?.private;
+  showSwitchBookmarkDialog({
+    title: messages.upgradeDialogTitle,
+    body: fromKey ? messages.upgradeDialogBodyKey : messages.upgradeDialogBody,
+    action: messages.upgradeDialogAction,
+    later: messages.upgradeDialogLater,
+    phraseLabel: messages.upgradeDialogPhrase,
+    emptyPhrase: messages.errEmptyPhrase,
+    working: messages.upgradeDialogWorking,
+    needPhrase: !fromKey,
+    prepare: () => { beginDriveAuth(); },
+    onSwitch: async (phrase) => {
+      const keyphrase = document.getElementById("keyphrase") as HTMLInputElement | null;
+      if (keyphrase && phrase) keyphrase.value = phrase;
+      await upgradeLegacyBookmark(ec, state);
+    },
+    onLater: () => showUpgradeReminder(messages.upgradeDialogBody, messages.upgradeDialogAction, () => showLegacyUpgrade(ec, state)),
+  });
+}
+
+export async function encryptPubkeyFor(ec: any, state: AppState): Promise<string> {
+  const id = state.G_Input?.pubkey;
+  if (!id) throw new Error(messages.errEmptyPubkey);
+  if (ec.pubKind(id) === "p521") return id;
+  if (state.p521Pub) return state.p521Pub;
+  if (state.G_Input?.private) {
+    const kp = await ec.generateNewKeyPair(state.G_Input.private);
+    if (!ec.bookmarkMatches(kp, id)) throw new Error(messages.errPubkeyMismatchPhrase);
+    state.p521Pub = kp.public;
+    return kp.public;
+  }
+  throw new Error(messages.errNeedP521Phrase);
+}
+
+export async function encryptFileContent(ec: any, fileBytes: Uint8Array, pubkey: string, salt: string, encryptPub?: string): Promise<string> {
+  let enc = await ec.encrypt(encryptPub || pubkey, fileBytes);
   let cipher = ec.base64Encode(enc, 0);
 
-  // Layer 2: AES-GCM double encrypt (same as N. format)
-  const contentKey = await generateContentKey(pubkey, salt);
+  const contentKey = await generateContentKey(salt, salt);
   const cipherBytes = ec.base64Decode(cipher, 0);
   const encryptedCipher = await aesGcmEncrypt(cipherBytes, contentKey);
   const e2 = ec.base64Encode(encryptedCipher, 0, 2);
-
-  // F. prefix (same structure as N., different prefix)
-  return 'F.' + e2;
+  return 'F:' + e2;
 }
 
 export async function decryptFileContent(ec: any, ciphertext: string, privkey: string, pubkey: string, salt: string): Promise<Uint8Array> {
-  const fBase64 = ciphertext.slice(2); // strip "F."
+  const identity = layerIdentity(ciphertext, salt, pubkey);
+  const fBase64 = ciphertext.slice(2);
 
   let encryptedData: Uint8Array;
   try {
@@ -648,7 +867,7 @@ export async function decryptFileContent(ec: any, ciphertext: string, privkey: s
   // Layer 2 decrypt
   let decryptedBuffer: ArrayBuffer;
   try {
-    decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(pubkey, salt));
+    decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(identity, salt));
   } catch {
     throw new Error(messages.errDecryptAes);
   }
@@ -659,15 +878,15 @@ export async function decryptFileContent(ec: any, ciphertext: string, privkey: s
 
 // --- File Encryption/Decryption (B. binary format) ---
 
-export async function encryptFileContentBinary(ec: any, fileBytes: Uint8Array, pubkey: string, salt: string): Promise<Uint8Array> {
-  let enc = await ec.encrypt(pubkey, fileBytes);
+export async function encryptFileContentBinary(ec: any, fileBytes: Uint8Array, pubkey: string, salt: string, encryptPub?: string): Promise<Uint8Array> {
+  let enc = await ec.encrypt(encryptPub || pubkey, fileBytes);
   let cipher = ec.base64Encode(enc, 0);
 
-  const contentKey = await generateContentKey(pubkey, salt);
+  const contentKey = await generateContentKey(salt, salt);
   const cipherBytes = ec.base64Decode(cipher, 0);
   const encryptedCipher = await aesGcmEncrypt(cipherBytes, contentKey);
 
-  const prefix = new TextEncoder().encode('B.');
+  const prefix = new TextEncoder().encode('B:');
   const result = new Uint8Array(prefix.length + encryptedCipher.length);
   result.set(prefix, 0);
   result.set(encryptedCipher, prefix.length);
@@ -675,11 +894,12 @@ export async function encryptFileContentBinary(ec: any, fileBytes: Uint8Array, p
 }
 
 export async function decryptFileContentBinary(ec: any, data: Uint8Array, privkey: string, pubkey: string, salt: string): Promise<Uint8Array> {
-  const encryptedData = data.slice(2); // strip "B."
+  const identity = layerIdentity(data, salt, pubkey);
+  const encryptedData = data.slice(2);
 
   let decryptedBuffer: ArrayBuffer;
   try {
-    decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(pubkey, salt));
+    decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(identity, salt));
   } catch {
     throw new Error(messages.errDecryptAes);
   }
@@ -856,6 +1076,7 @@ export function bindDecryptBtn(ec: any, state: AppState) {
     try {
       if (state.G_Input.private) {
         privkey = state.G_Input.private;
+        await unlockLegacyPub(ec, state, privkey);
       } else {
         let input = document.getElementById("keyphrase") as HTMLInputElement;
         let phrase = input?.value.trim();
@@ -872,14 +1093,16 @@ export function bindDecryptBtn(ec: any, state: AppState) {
         }
         const salt = state.G_Input.salt;
         const kdf = { ver: state.G_Input.ver || KDF_V2.ver, hash: state.G_Input.kdfHash || KDF_V2.hash, iterations: state.G_Input.kdfIterations || KDF_V2.iterations };
-        let kp = await pbkdf2(phrase, salt, ec, { hash: kdf.hash, iterations: kdf.iterations });
+        let kp = await pbkdf2(phrase, salt, ec, { ver: kdf.ver, hash: kdf.hash, iterations: kdf.iterations });
 
-        if (kp.public !== state.G_Input.pubkey) {
+        if (!ec.bookmarkMatches(kp, state.G_Input.pubkey)) {
           setErrMsg(messages.errPubkeyMismatchPhrase);
           try { await xSink?.abort(); } catch { /* ignore */ }
           return;
         }
+        state.p521Pub = kp.public;
         privkey = kp.private;
+        await unlockLegacyPub(ec, state, privkey);
       }
     } catch (e) {
       try { await xSink?.abort(); } catch { /* ignore */ }
@@ -892,7 +1115,7 @@ export function bindDecryptBtn(ec: any, state: AppState) {
       try {
         await state.decryptXFile(
           privkey,
-          state.G_Input.pubkey,
+          cloudIdentity(state),
           state.G_Input.salt,
           xFilename,
           xSink ? { sink: xSink } : undefined
@@ -918,12 +1141,12 @@ export function bindDecryptBtn(ec: any, state: AppState) {
 
     // B. binary format
     if (binaryCipher) {
-      if (!(binaryCipher[0] === 0x42 && binaryCipher[1] === 0x2E)) {
+      if (!(binaryCipher[0] === 0x42 && (binaryCipher[1] === 0x2e || binaryCipher[1] === 0x3a))) {
         setErrMsg(messages.errNeedFormat);
         return;
       }
       try {
-        const fileBytes = await decryptFileContentBinary(ec, binaryCipher, privkey, state.G_Input.pubkey, state.G_Input.salt);
+        const fileBytes = await decryptFileContentBinary(ec, binaryCipher, privkey, cloudIdentity(state), state.G_Input.salt);
         const filename = state.fileData?.name || state.fileName || 'decrypted-file';
         downloadFile(fileBytes, filename);
         setSyncStatus(messages.fileDecryptDownload);
@@ -941,14 +1164,20 @@ export function bindDecryptBtn(ec: any, state: AppState) {
     }
 
     try {
-      if (!base64.startsWith('N.') && !base64.startsWith('F.')) {
+      if (!wrapUsesSalt(base64) && !base64.startsWith('N.') && !base64.startsWith('F.')) {
         setErrMsg(messages.errNeedFormat);
         return;
       }
+      if (base64.startsWith('N') || base64.startsWith('F')) {
+        if (!wrapUsesSalt(base64) && !cloudIdentity(state)) {
+          setErrMsg(messages.errDecryptNFormat);
+          return;
+        }
+      }
 
-      if (base64.startsWith('F.')) {
+      if (base64.startsWith('F.') || base64.startsWith('F:')) {
         // File mode decryption → download file
-        const fileBytes = await decryptFileContent(ec, base64, privkey, state.G_Input.pubkey, state.G_Input.salt);
+        const fileBytes = await decryptFileContent(ec, base64, privkey, cloudIdentity(state), state.G_Input.salt);
         const filename = state.fileData?.name || state.fileName || 'decrypted-file';
         downloadFile(fileBytes, filename);
         setSyncStatus(messages.fileDecryptDownload);
@@ -970,7 +1199,7 @@ export function bindDecryptBtn(ec: any, state: AppState) {
 
       let decryptedBuffer: ArrayBuffer;
       try {
-        decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(state.G_Input.pubkey, state.G_Input.salt));
+        decryptedBuffer = await aesGcmDecrypt(encryptedData, await generateContentKey(layerIdentity(base64, state.G_Input.salt, cloudIdentity(state)), state.G_Input.salt));
       } catch {
         setErrMsg(messages.errDecryptAes);
         return;
@@ -1035,9 +1264,9 @@ export function bindSaveBtn(ec: any, state: AppState) {
   const btn = document.getElementById("saveToCloudflare");
   if (!btn) return;
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
-    if (!pubkey) {
-      setErrMsg(messages.errEmptyPubkey);
+    if (await interceptOldBookmarkEncrypt(ec, state)) return;
+    if (!state.G_Input?.pubkey || !state.G_Input.salt) {
+      setErrMsg(messages.errNeedBookmark);
       return;
     }
 
@@ -1048,20 +1277,27 @@ export function bindSaveBtn(ec: any, state: AppState) {
     }
 
     const salt = state.G_Input!.salt!;
-    const { key: rawKey, secret } = await generateKeySecret(ec, pubkey, salt);
+    let encPub: string;
+    try {
+      encPub = await encryptPubkeyFor(ec, state);
+    } catch (error) {
+      setErrMsg((error as Error).message);
+      return;
+    }
+    const { key: rawKey, secret } = await generateKeySecret(ec, salt, salt);
     const key = encodeURIComponent(rawKey);
     // 后台 init（不阻塞），使该 key 后续可删除
     fireD1Init(rawKey, secret);
 
     let te = new TextEncoder();
-    let enc = await ec.encrypt(pubkey, te.encode(plainText));
+    let enc = await ec.encrypt(encPub, te.encode(plainText));
     let cipher = ec.base64Encode(enc, 0);
 
-    const contentKey = await generateContentKey(pubkey, salt);
+    const contentKey = await generateContentKey(salt, salt);
     const cipherBytes = ec.base64Decode(cipher, 0);
     const encryptedCipher = await aesGcmEncrypt(cipherBytes, contentKey);
     const e2 = ec.base64Encode(encryptedCipher, 0, 2);
-    const finalTxt = 'N.' + e2;
+    const finalTxt = 'N:' + e2;
     setResultText(finalTxt);
     const content = encodeURIComponent(finalTxt);
 
@@ -1089,38 +1325,37 @@ export function bindRestoreBtn(ec: any, state: AppState) {
   const btn = document.getElementById("restoreFromCloudflare");
   if (!btn) return;
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
-    if (!pubkey) {
-      setErrMsg(messages.errEmptyPubkey);
+    if (!state.G_Input?.pubkey || !state.G_Input.salt) {
+      setErrMsg(messages.errNeedBookmark);
       return;
     }
 
-    const salt = state.G_Input!.salt!;
-    const key = encodeURIComponent(await generateKey(ec, pubkey, salt));
+    const salt = state.G_Input.salt;
+    const key = encodeURIComponent(await generateKey(ec, salt, salt));
     const url = `https://msgbrd.vercel.app/list#key=${key}`;
     openUrl(url);
   };
 }
 
-export async function encryptContent(ec: any, plainText: string, pubkey: string, salt: string): Promise<string> {
+export async function encryptContent(ec: any, plainText: string, pubkey: string, salt: string, encryptPub?: string): Promise<string> {
   let te = new TextEncoder();
-  let enc = await ec.encrypt(pubkey, te.encode(plainText));
+  let enc = await ec.encrypt(encryptPub || pubkey, te.encode(plainText));
   let cipher = ec.base64Encode(enc, 0);
 
-  const contentKey = await generateContentKey(pubkey, salt);
+  const contentKey = await generateContentKey(salt, salt);
   const cipherBytes = ec.base64Decode(cipher, 0);
   const encryptedCipher = await aesGcmEncrypt(cipherBytes, contentKey);
   const e2 = ec.base64Encode(encryptedCipher, 0, 2);
-  return 'N.' + e2;
+  return 'N:' + e2;
 }
 
 export function bindEncryptBtn(ec: any, state: AppState) {
   const btn = document.getElementById("encryptBtn");
   if (!btn) return;
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
-    if (!pubkey) {
-      setErrMsg(messages.errEmptyPubkey);
+    if (await interceptOldBookmarkEncrypt(ec, state)) return;
+    if (!state.G_Input?.pubkey || !state.G_Input.salt) {
+      setErrMsg(messages.errNeedBookmark);
       return;
     }
 
@@ -1132,7 +1367,7 @@ export function bindEncryptBtn(ec: any, state: AppState) {
 
     const salt = state.G_Input!.salt!;
     try {
-      const ciphertext = await encryptContent(ec, plainText, pubkey, salt);
+      const ciphertext = await encryptContent(ec, plainText, state.G_Input.pubkey, salt, await encryptPubkeyFor(ec, state));
       setResultText(ciphertext);
     } catch (error) {
       setErrMsg((error as Error).message);
@@ -1186,14 +1421,16 @@ export function bindComputePrivkeyBtn(ec: any, state: AppState) {
 
     const salt = state.G_Input.salt;
     const kdf = { ver: state.G_Input.ver || KDF_V2.ver, hash: state.G_Input.kdfHash || KDF_V2.hash, iterations: state.G_Input.kdfIterations || KDF_V2.iterations };
-    let kp = await pbkdf2(phrase, salt, ec, { hash: kdf.hash, iterations: kdf.iterations });
+    let kp = await pbkdf2(phrase, salt, ec, { ver: kdf.ver, hash: kdf.hash, iterations: kdf.iterations });
 
-    if (kp.public !== state.G_Input.pubkey) {
+    if (!ec.bookmarkMatches(kp, state.G_Input.pubkey)) {
       setErrMsg(messages.errPubkeyMismatchPhrase);
       return;
     }
 
+    state.p521Pub = kp.public;
     state.G_Input.private = kp.private;
+    await unlockLegacyPub(ec, state, kp.private);
 
     const passphraseContent = document.getElementById("passphraseContent");
     const passphraseSuccess = document.getElementById("passphraseSuccess");
@@ -1205,6 +1442,7 @@ export function bindComputePrivkeyBtn(ec: any, state: AppState) {
 // --- Bookmark Decode & Init ---
 
 export async function initBookmark(ec: any, state: AppState): Promise<boolean> {
+  consumeUpgradeNotice();
   let search = new URLSearchParams(location.hash);
 
   let data = search.get("data") as string;
@@ -1218,7 +1456,10 @@ export async function initBookmark(ec: any, state: AppState): Promise<boolean> {
     return false;
   }
 
-  let plainBf = await ec.decrypt(WEB_PRIVATE, ec.base64Decode(data, data2 ? 1 : 0));
+  const blob = ec.base64Decode(data, data2 ? 1 : 0);
+  if (blob.length < 8) throw "data too short";
+  const pubLen = blob[6] | (blob[7] << 8);
+  let plainBf = await ec.decrypt(pubLen === 133 ? WEB_P521_PRIVATE : WEB_PRIVATE, blob);
   let plain = new TextDecoder().decode(plainBf);
 
   let jsonObj = JSON.parse(plain) as InputData;
@@ -1228,9 +1469,18 @@ export async function initBookmark(ec: any, state: AppState): Promise<boolean> {
     let inputDataElement = document.getElementById("inputData")!;
     inputDataElement.style.display = 'block';
 
-    const displayData = { ...state.G_Input };
+    const displayData = {
+      ...state.G_Input,
+      legacy: state.G_Input.legacy ? { ...state.G_Input.legacy } : undefined,
+    };
     if (displayData.salt) displayData.salt = maskKey(displayData.salt);
     if (displayData.private) displayData.private = maskKey(displayData.private);
+    if (displayData.legacy?.pubEnc) displayData.legacy.pubEnc = maskKey(displayData.legacy.pubEnc);
+    if (displayData.legacy?.d1Key) displayData.legacy.d1Key = maskKey(displayData.legacy.d1Key);
+    if (displayData.legacy?.d1Secret) displayData.legacy.d1Secret = maskKey(displayData.legacy.d1Secret);
+    if (displayData.legacyPubEnc) displayData.legacyPubEnc = maskKey(displayData.legacyPubEnc);
+    if (displayData.d1Key) displayData.d1Key = maskKey(displayData.d1Key);
+    if (displayData.d1Secret) displayData.d1Secret = maskKey(displayData.d1Secret);
 
     inputDataElement.innerHTML = `
       <div class="inputData-header">
@@ -1264,6 +1514,7 @@ export async function initBookmark(ec: any, state: AppState): Promise<boolean> {
       const passphraseSection = document.getElementById("passphraseSection");
       if (passphraseSection) passphraseSection.style.display = 'block';
     }
+    showLegacyUpgrade(ec, state);
     return true;
   }
 

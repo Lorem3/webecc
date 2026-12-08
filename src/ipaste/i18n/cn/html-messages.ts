@@ -43,7 +43,7 @@ export const htmlMessages: HtmlMessages = {
   resultLabel: '结果',
   ciphertextLabel: '密文',
   aboutTitle: '关于',
-  aboutIntro: '此工具利用 Curve25519 椭圆曲线进行端到端加密，所有数据均在本地浏览器中加密/解密。CloudFlare D1 仅存储 AES-GCM 加密后的密文，任何人都无法查看您的明文内容。',
+  aboutIntro: '新加密使用 P-521。旧的 Curve25519 密文仍可解密。所有数据都在本地浏览器中处理。CloudFlare D1 只保存 AES-GCM 密文。',
   aboutProjectLink: '项目地址 GitHub',
   aboutFormatLink: '格式说明',
   browserTitle: '浏览器要求',

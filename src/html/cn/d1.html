@@ -33,7 +33,7 @@
 
 <h1 id="-">安全性</h1>
 <ul>
-<li>存储内容经过 <strong>Curve25519 + AES-GCM-256 双层加密</strong>后上传</li>
+<li>存储内容经过 <strong>P-521 + AES-GCM-256 双层加密</strong>后上传。旧的 Curve25519 密文仍可解密。</li>
 <li>CloudFlare D1 持有者、管理员及任何第三方均无法解密查看明文</li>
 <li>解密需要 <strong>私钥/密码短语</strong> 和 <strong>SALT</strong>，二者缺一不可</li>
 <li>CloudFlare 仅作为密文存储介质，不参与加密/解密过程</li>
@@ -41,8 +41,8 @@
 
 <h1 id="-">加密流程</h1>
 <p>保存到 D1 时，明文经过两层加密：</p>
-<h2 id="-">第一层：Curve25519 加密</h2>
-<p>使用用户的公钥对明文进行 Curve25519 加密，生成密文。<br>解密此层需要对应的<strong>私钥</strong>（由密码短语通过 PBKDF2 派生）。</p>
+<h2 id="-">第一层：P-521 加密</h2>
+<p>使用用户的 P-521 公钥加密明文。旧密文如果头部临时公钥是 32 字节，仍用 Curve25519 解密。<br>解密此层需要对应的<strong>私钥</strong>（由密码短语通过 PBKDF2 派生）。</p>
 <blockquote>
 <p><strong>注意：</strong>私钥和密码短语不会保存在本地，也不会包含在书签地址中。请您自行妥善保管。一旦遗忘，已存储的数据将<strong>永久丢失，无法恢复</strong>。</p>
 </blockquote>

@@ -43,7 +43,7 @@ export const htmlMessages: HtmlMessages = {
   resultLabel: 'Result',
   ciphertextLabel: 'Ciphertext',
   aboutTitle: 'About',
-  aboutIntro: 'This tool uses Curve25519 elliptic curve for end-to-end encryption. All data is encrypted/decrypted locally in your browser. CloudFlare D1 only stores AES-GCM encrypted ciphertext — no one can view your plaintext.',
+  aboutIntro: 'New encryption uses P-521. Older Curve25519 ciphertext still decrypts. Everything stays in your browser. CloudFlare D1 stores only AES-GCM ciphertext.',
   aboutProjectLink: 'Project on GitHub',
   aboutFormatLink: 'Format specification',
   browserTitle: 'Browser Requirements',

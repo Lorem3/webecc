@@ -141,7 +141,7 @@ a { word-break: break-all; }
 </li>
 <li>3-4字节的short值表示 iv的长度 ，新格式12，旧格式16  </li>
 <li>5-6字节的short值表示 mac校验hash的长度 32</li>
-<li>7-8字节 字节表示临时公钥长度 ，32</li>
+<li>7-8字节的 short 表示临时公钥长度。新加密是 P-521 未压缩点，133 字节；旧密文仍是 X25519，32 字节。解密按这个长度选择曲线。</li>
 <li>IV   // 随机生成</li>
 <li>MAC  ，//最后计算生成</li>
 <li>tmpPubKey //随机生成公钥私钥，私钥(tmpSecKey)使用后丢弃</li>
@@ -153,7 +153,7 @@ a { word-break: break-all; }
 <li><code>0x0F</code>（bit3=bit2=bit1=bit0=1）：SHA-512 + <code>crypto_aead_xchacha20poly1305_ietf</code> 增量流式（encrypt_init/update/final，密文与一次性 encrypt 完全一致）、<strong>不 gzip</strong>。密文体长度 = 文件大小 + 16。</li>
 <li><code>0x0E</code>（bit3=bit2=bit1=1，bit0=0）：同上算法，但明文先经流式 <code>CompressionStream('gzip')</code> 再增量加密。文本 MIME（<code>text/*</code>、<code>application/json</code>、<code>application/xml</code>、<code>application/javascript</code>、以及 <code>+json</code>/<code>+xml</code>；或常见文本扩展名兜底）走此路径。密文体长度 = gzip 后长度 + 16（上传时中间块 Content-Range 可用 <code>/*</code>）。</li>
 </ul>
-<p>头 96 字节（8 字节长度字段 + 24 字节 IV + 32 字节 MAC + 32 字节临时公钥），MAC 只覆盖 IV 与 tmpPub。Layer2 仅 AES-GCM 加密这 96 字节头。解密按 bit0：为 0 则先 AEAD 解密再 ungzip。</p>
+<p>旧文件前缀 <code>X.</code>，头 96 字节（临时公钥 32 字节）。新加密前缀 <code>P.</code>，头 197 字节（临时公钥 133 字节）。MAC 只覆盖 IV 与 tmpPub。Layer2 只 AES-GCM 加密这一段头。解密先看前缀决定头长度，再按临时公钥长度选择曲线。bit0 为 0 时先 AEAD 解密再 ungzip。</p>
 <h2 id="-">过程</h2>
 <pre><code>生成临时公钥私钥 tmpSecKey , tmpPubKey
 

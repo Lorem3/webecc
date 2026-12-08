@@ -6,10 +6,17 @@ export const LARGE_FILE_THRESHOLD = __LARGE_FILE_THRESHOLD__;
 export const STREAM_PLAIN_CHUNK = 1024 * 1024;
 /** 增量 AEAD：body = 明文密文（等长）+ 末尾 16B tag（与一次性 encrypt 一致） */
 export const STREAM_ABYTES = STREAM_CHUNK_OVERHEAD;
-export const LAYER1_HEAD_LEN = 96;
-export const LAYER2_ENC_HEAD_LEN = 12 + LAYER1_HEAD_LEN + 16; // 124
-export const X_PREFIX = new Uint8Array([0x58, 0x2e]); // "X."
-export const X_HEAD_TOTAL = 2 + LAYER2_ENC_HEAD_LEN; // 126
+/** 旧 X25519 流式头：8 + 24 IV + 32 MAC + 32 tmpPub */
+export const X_LAYER1_HEAD_LEN = 96;
+/** 新 P-521 流式头：8 + 24 IV + 32 MAC + 133 tmpPub */
+export const P_LAYER1_HEAD_LEN = 197;
+export const X_PREFIX = new Uint8Array([0x58, 0x2e]); // "X." 旧 25519，内容密钥用旧公钥
+export const P_PREFIX = new Uint8Array([0x50, 0x2e]); // "P." 旧 P-521 流，内容密钥用旧公钥
+export const P_COLON = new Uint8Array([0x50, 0x3a]); // "P:" 新流，内容密钥用 salt
+export const X_HEAD_TOTAL = 2 + 12 + X_LAYER1_HEAD_LEN + 16; // 126
+export const P_HEAD_TOTAL = 2 + 12 + P_LAYER1_HEAD_LEN + 16; // 227
+export const LAYER1_HEAD_LEN = P_LAYER1_HEAD_LEN;
+export const LAYER2_ENC_HEAD_LEN = 12 + P_LAYER1_HEAD_LEN + 16;
 
 const TEXT_EXT_RE =
   /\.(txt|md|csv|tsv|json|xml|html?|css|js|mjs|ts|tsx|jsx|svg|log|yml|yaml|toml|ini|cfg|conf)$/;
@@ -38,11 +45,21 @@ export function streamBodyLength(fileSize: number): number {
 }
 
 export function streamCipherTotalSize(fileSize: number): number {
-  return X_HEAD_TOTAL + streamBodyLength(fileSize);
+  return P_HEAD_TOTAL + streamBodyLength(fileSize);
 }
 
 export function isXPrefix(bytes: Uint8Array): boolean {
-  return bytes.length >= 2 && bytes[0] === 0x58 && bytes[1] === 0x2e;
+  return bytes.length >= 2 && bytes[0] === 0x58 && (bytes[1] === 0x2e || bytes[1] === 0x3a);
+}
+
+export function isPPrefix(bytes: Uint8Array): boolean {
+  return bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x2e || bytes[1] === 0x3a);
+}
+
+export function streamPrefixHeadTotal(bytes: Uint8Array): number {
+  if (isPPrefix(bytes)) return P_HEAD_TOTAL;
+  if (isXPrefix(bytes)) return X_HEAD_TOTAL;
+  throw new Error('Invalid stream header');
 }
 
 function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
@@ -130,30 +147,34 @@ export async function openXEncHead(ec: any, privkey: string, pubkey: string, sal
   ssHeader: Uint8Array;
   isZip: boolean;
 }> {
-  if (!isXPrefix(prefixAndEncHead) || prefixAndEncHead.length < X_HEAD_TOTAL) {
-    throw new Error('Invalid X. header');
+  const headTotal = streamPrefixHeadTotal(prefixAndEncHead);
+  if (prefixAndEncHead.length < headTotal) {
+    throw new Error('Invalid stream header');
   }
-  const encHead = prefixAndEncHead.subarray(2, X_HEAD_TOTAL);
-  const contentKey = await generateContentKey(pubkey, salt);
+  const encHead = prefixAndEncHead.subarray(2, headTotal);
+  // ':' uses the bookmark salt. '.' still uses the legacy public-key string.
+  const identity = prefixAndEncHead[1] === 0x3a ? salt : pubkey;
+  const contentKey = await generateContentKey(identity, salt);
   const head = new Uint8Array(await aesGcmDecrypt(encHead, contentKey));
   return ec.openEcdhStreamHead(privkey, head);
 }
 
 export type PushChunk = (plain: Uint8Array, isFinal: boolean) => Promise<Uint8Array>;
 
-export async function createXPush(ec: any, pubkey: string, salt: string, zipFirst = false): Promise<{
+export async function createXPush(ec: any, pubkey: string, salt: string, zipFirst = false, encryptPub?: string): Promise<{
   prefixAndEncHead: Uint8Array;
   push: PushChunk;
   zipFirst: boolean;
 }> {
   const na = await getSodium();
-  const keys = await ec.deriveEcdhStreamKeys(pubkey);
+  const keys = await ec.deriveEcdhStreamKeys(encryptPub || pubkey);
   const ss = openChaChaStreamPush(na, keys.streamKey);
   const layer1 = await ec.assembleEcdhStreamHead(ss.header, keys.tmpPub, keys.macKey, zipFirst);
-  const contentKey = await generateContentKey(pubkey, salt);
+  const contentKey = await generateContentKey(salt, salt);
   const encHead = await aesGcmEncrypt(layer1, contentKey);
-  const prefixAndEncHead = new Uint8Array(X_HEAD_TOTAL);
-  prefixAndEncHead.set(X_PREFIX, 0);
+  if (encHead.length !== P_HEAD_TOTAL - 2) throw new Error('unexpected P-521 stream head');
+  const prefixAndEncHead = new Uint8Array(P_HEAD_TOTAL);
+  prefixAndEncHead.set(P_COLON, 0);
   prefixAndEncHead.set(encHead, 2);
   keys.macKey.fill(0);
 

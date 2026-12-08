@@ -1,12 +1,12 @@
 import { jsMessages as messages } from '@i18n/js-messages';
 import { htmlMessages } from '@i18n/html-messages';
 import {
-  KDF_V2, WEB_PUBLIC, InputData,
+  KDF_V3, WEB_P521_PUBLIC, InputData,
   createAppState,
   openUrl, getPlainText, setErrMsg, maskKey, showMaskedPrivkey,
   generateRandomSalt, pbkdf2, generateKey, generateContentKey, aesGcmEncrypt,
   bindCommonButtons, initBookmark, showBuildInfo, initSquircle, applyComputePrivkeyBtnSquircle,
-  encryptContent, bindFilePaste, setSyncStatus,
+  encryptContent, encryptPubkeyFor, driveFolderOf, settleDriveFolder, interceptOldBookmarkEncrypt, bindFilePaste, setSyncStatus,
   showFileLocked, hideFileLocked, setResultText, enterFileModeUI, exitFileMode,
 } from './common';
 import { GoogleDriveManager, isGDriveFolder } from './gdrive';
@@ -29,18 +29,21 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
   if (!btn) return;
 
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
+    if (await interceptOldBookmarkEncrypt(ec, state)) return;
     const salt = state.G_Input?.salt;
-    if (!pubkey || !salt) {
+    const folder = await driveFolderOf(state);
+    if (!state.G_Input?.pubkey || !salt || !folder) {
       setErrMsg(messages.errNeedBookmark);
       return;
     }
 
     try {
       const manager = getGDriveManager();
+      await settleDriveFolder(manager, state, { authorize: true });
       setSyncStatus(messages.gdriveLoading || 'Saving...');
       const folderPrefix = (document.getElementById('gdriveFolder') as HTMLInputElement)?.value?.trim() || '';
 
+      const encPub = await encryptPubkeyFor(ec, state);
       if (state.folderFiles?.length) {
         const list = state.folderFiles;
         let failed = 0;
@@ -49,7 +52,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
           const driveName = joinDrivePath(folderPrefix, item.driveName);
           setSyncStatus(`${messages.gdriveSavingFile} ${i + 1}/${list.length}: ${driveName}`);
           try {
-            await manager.savePlainFile(ec, item.file, pubkey, salt, driveName, 'F');
+            await manager.savePlainFile(ec, item.file, folder, salt, driveName, 'F', undefined, encPub);
           } catch (e) {
             console.error(e);
             failed++;
@@ -64,7 +67,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
       } else if (state.fileMode && state.fileData) {
         const file = state.fileData;
         const descInput = (document.getElementById('gdriveDesc') as HTMLInputElement)?.value?.trim() || file.name;
-        await manager.savePlainFile(ec, file, pubkey, salt, joinDrivePath(folderPrefix, descInput), 'F');
+        await manager.savePlainFile(ec, file, folder, salt, joinDrivePath(folderPrefix, descInput), 'F', undefined, encPub);
         showFileLocked();
         setSyncStatus(messages.gdriveSaveSuccessFile);
       } else {
@@ -74,7 +77,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
           setErrMsg(messages.errEmptyContent);
           return;
         }
-        const ciphertext = await encryptContent(ec, plainText, pubkey, salt);
+        const ciphertext = await encryptContent(ec, plainText, state.G_Input.pubkey, salt, encPub);
         setResultText(ciphertext);
         const descInput = (document.getElementById('gdriveDesc') as HTMLInputElement)?.value?.trim() || '';
         if (!descInput) {
@@ -82,7 +85,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
           return;
         }
         const description = JSON.stringify({ note: joinDrivePath(folderPrefix, descInput), ft: "N" });
-        await manager.saveBackup(ec, plainText, ciphertext, pubkey, salt, description);
+        await manager.saveBackup(ec, plainText, ciphertext, folder, salt, description);
         setSyncStatus(messages.gdriveSaveSuccess);
       }
     } catch (error) {
@@ -97,17 +100,18 @@ async function bindGoogleDriveLoadBtn(ec: any, state: any) {
   if (!btn) return;
 
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
     const salt = state.G_Input?.salt;
-    if (!pubkey || !salt) {
+    const folder = await driveFolderOf(state);
+    if (!state.G_Input?.pubkey || !salt || !folder) {
       setErrMsg(messages.errNeedBookmark);
       return;
     }
 
     try {
       const manager = getGDriveManager();
+      await settleDriveFolder(manager, state, { authorize: true });
       setSyncStatus(messages.gdriveLoading || 'Loading...');
-      const files = (await manager.listBackups(pubkey, salt, ec)).filter((f) => !isGDriveFolder(f));
+      const files = (await manager.listBackups(folder, salt, ec)).filter((f) => !isGDriveFolder(f));
 
       if (files.length === 0) {
         setErrMsg(messages.gdriveNoFiles);
@@ -276,13 +280,10 @@ const App = (function () {
 
         const savePrivkey = (document.getElementById("savePrivkeyToggle") as HTMLInputElement)?.checked;
         const saltStr = generateRandomSalt(ec);
-        let kp = await pbkdf2(phrase, saltStr, ec, {
-          hash: KDF_V2.hash,
-          iterations: KDF_V2.iterations,
-        });
+        let kp = await pbkdf2(phrase, saltStr, ec, { ...KDF_V3 });
 
         await genbookmark(kp.public, saltStr, {
-          kdf: { ...KDF_V2 },
+          kdf: { ...KDF_V3 },
           type: 'phrase',
           private: savePrivkey ? kp.private : undefined,
           targetPage: 'autofetch.html',
@@ -303,13 +304,10 @@ const App = (function () {
 
         const savePrivkey = (document.getElementById("savePrivkeyToggle") as HTMLInputElement)?.checked;
         const saltStr = generateRandomSalt(ec);
-        let kp = await pbkdf2(phrase, saltStr, ec, {
-          hash: KDF_V2.hash,
-          iterations: KDF_V2.iterations,
-        });
+        let kp = await pbkdf2(phrase, saltStr, ec, { ...KDF_V3 });
 
         await genbookmark(kp.public, saltStr, {
-          kdf: { ...KDF_V2 },
+          kdf: { ...KDF_V3 },
           type: 'phrase',
           private: savePrivkey ? kp.private : undefined,
         });
@@ -372,7 +370,7 @@ const App = (function () {
 
       let jsonstring = JSON.stringify(s);
       let arr = new TextEncoder().encode(jsonstring);
-      let dataBuff = await ec.encrypt(WEB_PUBLIC, arr);
+      let dataBuff = await ec.encrypt(WEB_P521_PUBLIC, arr);
       let data = ec.base64Encode(dataBuff, 1).replace(/[\r\n]/g, '');
 
       let targetPath: string;

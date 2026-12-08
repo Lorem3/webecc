@@ -71,6 +71,18 @@ export interface JsMessages {
   errEmptyPubkey: string;
   errNeedBookmark: string;
   errPubkeyMismatchPhrase: string;
+  errNeedP521Phrase: string;
+  upgradeBanner: string;
+  upgradeFromKey: string;
+  upgradeAction: string;
+  upgradeDialogTitle: string;
+  upgradeDialogBody: string;
+  upgradeDialogBodyKey: string;
+  upgradeDialogAction: string;
+  upgradeDialogLater: string;
+  upgradeDialogWorking: string;
+  upgradeDialogPhrase: string;
+  upgradeDone: string;
   errEmptyContent: string;
   bookmarkHint: string;
   errDecodeBase64: string;

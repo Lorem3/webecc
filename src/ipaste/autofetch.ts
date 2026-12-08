@@ -1,12 +1,13 @@
 import { jsMessages as messages } from '@i18n/js-messages';
 import {
   createAppState, bindCommonButtons, initBookmark, setErrMsg,
-  setSyncStatus, setResultText, getResultText, getPlainText, encryptContent,
+  setSyncStatus, setResultText, getResultText, getPlainText, encryptContent, encryptPubkeyFor, cloudIdentity, driveFolderOf, settleDriveFolder, interceptOldBookmarkEncrypt,
   showBuildInfo, initSquircle, applyComputePrivkeyBtnSquircle,
   hideFileLocked, bindFilePaste, showFileLocked, enterFileModeUI, exitFileMode,
   fireD1Init, formatFileSize,
 } from './common';
 import { GoogleDriveManager, maskEmail, isGDriveFolder, GDriveFile } from './gdrive';
+import { legacyRecord, mergedHistory } from '../common/identity';
 import { pathBasename, joinDrivePath } from './folder';
 
 // --- History ---
@@ -15,6 +16,10 @@ export interface HistoryItem {
   timeString: string;
   note: string;
   expire: string | null;
+  /** D1 identity this row was listed under: bookmark salt, the old X25519 pubkey, or a stored d1Key. */
+  indexId?: string;
+  /** 这一行来自书签里存好的旧索引 key，详情和删除不再派生。 */
+  directKey?: boolean;
 }
 
 // --- D1 历史删除 ---
@@ -50,8 +55,15 @@ async function handleHistoryDelete(ec: any, state: any, item: HistoryItem, div: 
   const delBtn = div.querySelector(".history-item-del") as HTMLElement | null;
   if (delBtn) delBtn.style.pointerEvents = "none";
   try {
-    const { key, secret } = await generateKeySecret(ec, state.G_Input.pubkey, state.G_Input.salt);
-    await deleteD1Record(key, item.timeString, secret);
+    if (item.directKey && item.indexId) {
+      const stored = legacyRecord(state.G_Input);
+      if (!stored.d1Secret || stored.d1Key !== item.indexId) throw new Error("missing d1 secret");
+      await deleteD1Record(item.indexId, item.timeString, stored.d1Secret);
+    } else {
+      const identity = item.indexId || state.G_Input.salt;
+      const { key, secret } = await generateKeySecret(ec, identity, state.G_Input.salt);
+      await deleteD1Record(key, item.timeString, secret);
+    }
     div.remove();
     const container = document.getElementById("historyList");
     if (container && container.children.length === 0) {
@@ -71,22 +83,28 @@ async function handleHistoryDelete(ec: any, state: any, item: HistoryItem, div: 
   }
 }
 
-export async function fetchHistoryList(ec: any, pubkey: string, salt: string): Promise<HistoryItem[]> {
-  const key = encodeURIComponent(await generateKey(ec, pubkey, salt));
-  const url = `${D1_API_BASE}/${key}`;
+export async function fetchHistoryByKey(key: string): Promise<HistoryItem[]> {
+  const url = `${D1_API_BASE}/${encodeURIComponent(key)}`;
   const response = await fetch(url);
   if (!response.ok) throw new Error('Failed to fetch history');
   const data = await response.json();
   return data.data || [];
 }
 
-export async function fetchHistoryDetail(ec: any, pubkey: string, salt: string, timeString: string): Promise<string> {
-  const key = encodeURIComponent(await generateKey(ec, pubkey, salt));
-  const url = `${D1_API_BASE}/${key}/${encodeURIComponent(timeString)}?fmt=json`;
+export async function fetchHistoryList(ec: any, pubkey: string, salt: string): Promise<HistoryItem[]> {
+  return fetchHistoryByKey(await generateKey(ec, pubkey, salt));
+}
+
+export async function fetchHistoryDetailByKey(key: string, timeString: string): Promise<string> {
+  const url = `${D1_API_BASE}/${encodeURIComponent(key)}/${encodeURIComponent(timeString)}?fmt=json`;
   const response = await fetch(url);
   if (!response.ok) throw new Error('Failed to fetch detail');
   const data = await response.json();
   return data.content || '';
+}
+
+export async function fetchHistoryDetail(ec: any, pubkey: string, salt: string, timeString: string): Promise<string> {
+  return fetchHistoryDetailByKey(await generateKey(ec, pubkey, salt), timeString);
 }
 
 async function generateKeySecret(ec: any, pubkey: string, salt: string): Promise<{ key: string; secret: string }> {
@@ -183,7 +201,9 @@ async function handleHistoryClick(ec: any, state: any, item: HistoryItem, el: HT
   el.style.pointerEvents = 'none';
 
   try {
-    const content = await fetchHistoryDetail(ec, state.G_Input.pubkey, state.G_Input.salt, item.timeString);
+    const content = item.directKey && item.indexId
+      ? await fetchHistoryDetailByKey(item.indexId, item.timeString)
+      : await fetchHistoryDetail(ec, item.indexId || state.G_Input.salt, state.G_Input.salt, item.timeString);
     if (content) {
       const resultEl = document.getElementById("resultText") as HTMLTextAreaElement;
       if (resultEl) resultEl.value = content;
@@ -208,10 +228,21 @@ export async function autoFetchHistory(ec: any, state: any) {
   container.innerHTML = `<div class="history-loading">${messages.historyLoading}</div>`;
 
   try {
-    const historyItems = await fetchHistoryList(ec, state.G_Input.pubkey, state.G_Input.salt);
-    if (historyItems.length > 0) {
-      // 后台 init（不阻塞列表渲染），使该 key 后续可删除
-      generateKeySecret(ec, state.G_Input.pubkey, state.G_Input.salt).then(({ key, secret }) => fireD1Init(key, secret));
+    const storedKey = legacyRecord(state.G_Input).d1Key || "";
+    const legacy = storedKey ? "" : cloudIdentity(state);
+    const historyItems = await mergedHistory(
+      (id) => fetchHistoryList(ec, id, state.G_Input.salt),
+      state.G_Input.salt,
+      legacy || undefined,
+      storedKey ? { key: storedKey, fetch: fetchHistoryByKey } : undefined,
+    );
+    const storedSecret = legacyRecord(state.G_Input).d1Secret;
+    if (storedKey && storedSecret) fireD1Init(storedKey, storedSecret);
+    const seen = new Set<string>();
+    for (const item of historyItems) {
+      if (item.directKey || !item.indexId || seen.has(item.indexId)) continue;
+      seen.add(item.indexId);
+      generateKeySecret(ec, item.indexId, state.G_Input.salt).then(({ key, secret }) => fireD1Init(key, secret));
     }
     renderHistoryList(ec, state, historyItems);
   } catch (error) {
@@ -400,8 +431,15 @@ export async function autoFetchGDriveHistory(ec: any, state: any) {
     }
     updateGDriveEmailUI(manager.getUserEmail());
 
+    const salt = state.G_Input?.salt;
+    const folder = await driveFolderOf(state);
+    if (!salt || !folder) {
+      container.innerHTML = `<div class="history-empty">${messages.errNeedBookmark}</div>`;
+      return;
+    }
     container.innerHTML = `<div class="history-loading">${messages.historyLoading}</div>`;
-    const files = await manager.listBackups(state.G_Input.pubkey, state.G_Input.salt, ec);
+    await settleDriveFolder(manager, state);
+    const files = await manager.listBackups(folder, salt, ec);
 
     if (!files.length) {
       container.innerHTML = `<div class="history-empty">${messages.gdriveNoFiles}</div>`;
@@ -580,7 +618,7 @@ async function handleGDriveHistoryClick(ec: any, state: any, file: any, el: HTML
 
     const content = await manager.readBackup(file.id);
     if (content) {
-      const isFileContent = (content instanceof Uint8Array) || (typeof content === 'string' && content.startsWith('F.'));
+      const isFileContent = (content instanceof Uint8Array) || (typeof content === 'string' && (content.startsWith('F.') || content.startsWith('F:')));
       if (isFileContent) {
         let fileName = 'decrypted-file';
         try {
@@ -646,19 +684,22 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
   if (!btn) return;
 
   btn.onclick = async () => {
-    const pubkey = state.G_Input?.pubkey;
+    if (await interceptOldBookmarkEncrypt(ec, state)) return;
     const salt = state.G_Input?.salt;
-    if (!pubkey || !salt) {
+    const folder = await driveFolderOf(state);
+    if (!state.G_Input?.pubkey || !salt || !folder) {
       setErrMsg(messages.errNeedBookmark);
       return;
     }
 
     try {
       const manager = getGDriveManager();
+      await settleDriveFolder(manager, state, { authorize: true });
       setGDriveLoading(true);
       setSyncStatus(messages.gdriveLoading || 'Saving...');
       const folderPrefix = (document.getElementById('gdriveFolder') as HTMLInputElement)?.value?.trim() || '';
 
+      const encPub = await encryptPubkeyFor(ec, state);
       if (state.folderFiles?.length) {
         const list = state.folderFiles;
         let failed = 0;
@@ -667,9 +708,9 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
           const driveName = joinDrivePath(folderPrefix, item.driveName);
           setSyncStatus(`${messages.gdriveSavingFile} ${i + 1}/${list.length}: ${driveName}`);
           try {
-            await manager.savePlainFile(ec, item.file, pubkey, salt, driveName, 'B', (up, tot) => {
+            await manager.savePlainFile(ec, item.file, folder, salt, driveName, 'B', (up, tot) => {
               setSyncStatus(`${messages.gdriveSavingFile} ${i + 1}/${list.length}: ${driveName} (${Math.round(up / tot * 100)}%)`);
-            });
+            }, encPub);
           } catch (e) {
             console.error(e);
             failed++;
@@ -687,7 +728,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
         const file = state.fileData;
         const descInput = (document.getElementById('gdriveDesc') as HTMLInputElement)?.value?.trim() || file.name;
         const driveName = joinDrivePath(folderPrefix, descInput);
-        await manager.savePlainFile(ec, file, pubkey, salt, driveName, 'B');
+        await manager.savePlainFile(ec, file, folder, salt, driveName, 'B', undefined, encPub);
         showFileLocked();
         setSyncStatus(messages.gdriveSaveSuccessFile);
         autoFetchGDriveHistory(ec, state);
@@ -698,7 +739,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
           setErrMsg(messages.errEmptyContent);
           return;
         }
-        const ciphertext = await encryptContent(ec, plainText, pubkey, salt);
+        const ciphertext = await encryptContent(ec, plainText, state.G_Input.pubkey, salt, encPub);
         setResultText(ciphertext);
         const descInput = (document.getElementById('gdriveDesc') as HTMLInputElement)?.value?.trim() || '';
         if (!descInput) {
@@ -707,7 +748,7 @@ async function bindGoogleDriveSaveBtn(ec: any, state: any) {
         }
         const note = joinDrivePath(folderPrefix, descInput);
         const description = JSON.stringify({ note, ft: "N" });
-        await manager.saveBackup(ec, plainText, ciphertext, pubkey, salt, description);
+        await manager.saveBackup(ec, plainText, ciphertext, folder, salt, description);
         setSyncStatus(messages.gdriveSaveSuccess);
         autoFetchGDriveHistory(ec, state);
       }

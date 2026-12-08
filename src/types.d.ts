@@ -27,7 +27,10 @@ declare interface  EC{
     genRandomKeyBuffer(): Promise<Uint8Array>
     encrypt(pubBase64:string,data:Uint8Array,zipFirst ?:boolean,format?:0|1):Promise<Uint8Array>
     decrypt(privateKeyB64:string,data:Uint8Array):Promise<Uint8Array>
-    generateNewKeyPair(seckey ?:string): Promise<{private:string,public:string}>
+    generateNewKeyPair(seckey ?:string): Promise<{private:string,public:string,publicX25519:string}>
+    keyPairFromSeed(seed:Uint8Array): Promise<{private:string,public:string,publicX25519:string}>
+    pubKind(pubBase64:string): "x25519" | "p521"
+    bookmarkMatches(kp:{public:string, publicX25519:string}, bookmark:string): boolean
 
     base64Encode(arr:Uint8Array,urlsafe?:1|0,firstLineLess?:number):string
     base64Decode(str:string,urlsafe ?:1|0):Uint8Array

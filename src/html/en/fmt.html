@@ -141,7 +141,7 @@ Public key dTj41nmwoLcguLpM9AntyKgg67xx6K4UAxc27CLIcFw=
 </li>
 <li>Bytes 3-4: short value for IV length, 12 for new format, 16 for old format</li>
 <li>Bytes 5-6: short value for MAC hash length, 32</li>
-<li>Bytes 7-8: short value for temporary public key length, 32</li>
+<li>Bytes 7-8: ephemeral public key length. New ciphertext uses an uncompressed P-521 point, 133 bytes. Older ciphertext stays X25519, 32 bytes. Decrypt selects the curve from this length.</li>
 <li>IV   // Randomly generated</li>
 <li>MAC  // Computed and appended</li>
 <li>tmpPubKey // Randomly generated public/private key pair, private key (tmpSecKey) is discarded after use</li>
@@ -153,7 +153,7 @@ Public key dTj41nmwoLcguLpM9AntyKgg67xx6K4UAxc27CLIcFw=
 <li><code>0x0F</code> (bit3=bit2=bit1=bit0=1): SHA-512 + <code>crypto_aead_xchacha20poly1305_ietf</code> incremental streaming (encrypt_init/update/final; ciphertext identical to one-shot encrypt), <strong>no gzip</strong>. Body length = file size + 16.</li>
 <li><code>0x0E</code> (bit3=bit2=bit1=1, bit0=0): same cipher, but plaintext is streamed through <code>CompressionStream('gzip')</code> then incrementally encrypted. Used for text MIME (<code>text/*</code>, <code>application/json</code>, <code>application/xml</code>, <code>application/javascript</code>, and <code>+json</code>/<code>+xml</code>; plus common text extensions as fallback). Body length = gzip size + 16 (upload may use Content-Range <code>/*</code> for non-final chunks).</li>
 </ul>
-<p>96-byte head (length fields + 24-byte IV + 32-byte MAC + 32-byte ephemeral public key); MAC covers IV and tmpPub only. Layer 2 AES-GCM-encrypts only that head. On decrypt, if bit0=0, ungzip after AEAD decrypt.</p>
+<p>Older files use the <code>X.</code> prefix and a 96-byte head (32-byte ephemeral key). New files use <code>P.</code> and a 197-byte head (133-byte ephemeral key). The MAC covers IV and tmpPub only. Layer 2 AES-GCM-encrypts just that head. Decrypt reads the prefix to learn the head length, then selects the curve from the ephemeral key length. If bit0 is 0, ungzip after AEAD decrypt.</p>
 <h2 id="-">Process</h2>
 <pre><code>Generate temporary key pair: tmpSecKey, tmpPubKey
 

@@ -75,7 +75,7 @@ export const htmlMessages: HtmlMessages = {
   aboutTitle: '关于',
   aboutProjectLink: '项目地址 GitHub',
   aboutFormatLink: '格式说明',
-  aboutIntro: '此网页利用 Curve25519 椭圆曲线进行加密，所有操作均在本地完成。\n\n由于 Curve25519 的格式要求，下面为 D. J. Bernstein 文章链接说明。例如：\n0DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n1DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n实际对应同一密钥。',
+  aboutIntro: '此网页的新加密使用 P-521。旧的 Curve25519 密文仍可解密。所有操作均在本地完成。\n\nCurve25519 私钥有格式要求，见 D. J. Bernstein 的说明。例如：\n0DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n1DyqHFjCstGwvtppOuhTKDDQQdBOffta9X8Fu0TjEXQ=\n实际对应同一把旧私钥。',
   browserTitle: '浏览器要求',
   browserThBrowser: '浏览器',
   browserThVersion: '版本',
