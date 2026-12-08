@@ -143,6 +143,10 @@ const P521 = (function () {
     function toBuffer(bytes: Uint8Array): ArrayBuffer {
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     }
+    function wipe(buf: ArrayBuffer | Uint8Array): void {
+        if (buf instanceof Uint8Array) buf.fill(0);
+        else new Uint8Array(buf).fill(0);
+    }
     /** PKCS#8 for id-ecPublicKey + secp521r1. point is omitted for a scalar-only key. */
     function pkcs8Ec(scalar: Uint8Array, point: Uint8Array | null): ArrayBuffer {
         if (scalar.length !== SCALAR_LEN) throw "p521 private key must be 66 bytes";
@@ -156,12 +160,23 @@ const P521 = (function () {
             bitBody.set(point, 1);
             parts.push(tlv(0xa1, tlv(0x03, bitBody)));
         }
-        const info = tlv(0x30, concat([
+        const packed = concat(parts);
+        for (const part of parts) part.fill(0);
+        const inner = tlv(0x30, packed);
+        packed.fill(0);
+        const octet = tlv(0x04, inner);
+        inner.fill(0);
+        const seq = concat([
             Uint8Array.of(0x02, 0x01, 0x00),
             ALG_ECDH_P521,
-            tlv(0x04, tlv(0x30, concat(parts))),
-        ]));
-        return toBuffer(info);
+            octet,
+        ]);
+        octet.fill(0);
+        const info = tlv(0x30, seq);
+        seq.fill(0);
+        const out = toBuffer(info);
+        info.fill(0);
+        return out;
     }
     /** BIT STRING of unused-bits 0x00 plus the 133-byte uncompressed point. */
     function parseBrowserPoint(der: Uint8Array): Uint8Array | null {
@@ -174,13 +189,22 @@ const P521 = (function () {
         return null;
     }
     async function browserPublicPoint(scalar: Uint8Array): Promise<Uint8Array> {
-        const key = await subtle.importKey(
-            "pkcs8", pkcs8Ec(scalar, null), { name: "ECDH", namedCurve: "P-521" }, true, ["deriveBits"]
-        );
-        const exported = new Uint8Array(await subtle.exportKey("pkcs8", key));
-        const point = parseBrowserPoint(exported);
-        if (!point) throw new Error("p521 pkcs8 export has no public point");
-        return point;
+        const der = pkcs8Ec(scalar, null);
+        try {
+            const key = await subtle.importKey(
+                "pkcs8", der, { name: "ECDH", namedCurve: "P-521" }, true, ["deriveBits"]
+            );
+            const exported = new Uint8Array(await subtle.exportKey("pkcs8", key));
+            try {
+                const point = parseBrowserPoint(exported);
+                if (!point) throw new Error("p521 pkcs8 export has no public point");
+                return point;
+            } finally {
+                exported.fill(0);
+            }
+        } finally {
+            wipe(der);
+        }
     }
     /**
      * PKCS#8 with the public point embedded. Safari rejects a scalar-only import,
@@ -216,20 +240,28 @@ const P521 = (function () {
     }
     async function importPrivate(scalar: Uint8Array): Promise<CryptoKey> {
         if (browserPointOk !== false) {
+            const der = pkcs8Ec(scalar, null);
             try {
                 const key = await subtle.importKey(
-                    "pkcs8", pkcs8Ec(scalar, null), { name: "ECDH", namedCurve: "P-521" }, false, ["deriveBits"]
+                    "pkcs8", der, { name: "ECDH", namedCurve: "P-521" }, false, ["deriveBits"]
                 );
                 browserPointOk = true;
                 return key;
             } catch (e) {
                 if (browserPointOk === true) throw e;
                 browserPointOk = false;
+            } finally {
+                wipe(der);
             }
         }
-        return subtle.importKey(
-            "pkcs8", pkcs8Wrap(scalar), { name: "ECDH", namedCurve: "P-521" }, false, ["deriveBits"]
-        );
+        const der = pkcs8Wrap(scalar);
+        try {
+            return await subtle.importKey(
+                "pkcs8", der, { name: "ECDH", namedCurve: "P-521" }, false, ["deriveBits"]
+            );
+        } finally {
+            wipe(der);
+        }
     }
     function takeJsPointCount(): number {
         const n = jsPointCount;
@@ -246,9 +278,14 @@ const P521 = (function () {
             salt: HKDF_SALT,
             info: HKDF_INFO,
         }, ikm, 72 * 8);
-        const scalar = reduceToScalar(new Uint8Array(bits));
-        const pub = await publicFromScalar(scalar);
-        return { public: pub, scalar };
+        const material = new Uint8Array(bits);
+        try {
+            const scalar = reduceToScalar(material);
+            const pub = await publicFromScalar(scalar);
+            return { public: pub, scalar };
+        } finally {
+            material.fill(0);
+        }
     }
 
     /** Already-reduced scalar. The returned scalar is a copy. */
@@ -263,6 +300,7 @@ const P521 = (function () {
     async function keyPairFromMaterial(material: Uint8Array): Promise<{ public: Uint8Array; scalar: Uint8Array }> {
         if (material.length !== 72) throw "p521 seed must be 72 bytes";
         const scalar = reduceToScalar(material);
+        material.fill(0);
         const pub = await publicFromScalar(scalar);
         return { public: pub, scalar };
     }
