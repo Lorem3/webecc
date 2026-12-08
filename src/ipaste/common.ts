@@ -811,6 +811,7 @@ function showLegacyUpgrade(ec: any, state: AppState) {
   const fromKey = !!state.G_Input?.private;
   showSwitchBookmarkDialog({
     title: messages.upgradeDialogTitle,
+    reason: messages.upgradeDialogReason,
     body: fromKey ? messages.upgradeDialogBodyKey : messages.upgradeDialogBody,
     action: messages.upgradeDialogAction,
     later: messages.upgradeDialogLater,
@@ -824,7 +825,7 @@ function showLegacyUpgrade(ec: any, state: AppState) {
       if (keyphrase && phrase) keyphrase.value = phrase;
       await upgradeLegacyBookmark(ec, state);
     },
-    onLater: () => showUpgradeReminder(messages.upgradeDialogBody, messages.upgradeDialogAction, () => showLegacyUpgrade(ec, state)),
+    onLater: () => showUpgradeReminder(messages.upgradeDialogReason + ' ' + messages.upgradeDialogBody, messages.upgradeDialogAction, () => showLegacyUpgrade(ec, state)),
   });
 }
 

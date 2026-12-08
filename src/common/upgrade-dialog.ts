@@ -1,5 +1,6 @@
 export function showSwitchBookmarkDialog(opts: {
   title: string;
+  reason: string;
   body: string;
   action: string;
   later: string;
@@ -21,6 +22,9 @@ export function showSwitchBookmarkDialog(opts: {
   const title = document.createElement("h3");
   title.textContent = opts.title;
   title.style.cssText = "margin:0 0 0.75rem;font-size:1.05rem;";
+  const reason = document.createElement("p");
+  reason.textContent = opts.reason;
+  reason.style.cssText = "margin:0 0 0.75rem;line-height:1.5;color:#333;";
   const desc = document.createElement("p");
   desc.textContent = opts.body;
   desc.style.cssText = "margin:0 0 1rem;line-height:1.5;color:#333;";
@@ -78,7 +82,7 @@ export function showSwitchBookmarkDialog(opts: {
   input?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") run();
   });
-  box.append(title, desc);
+  box.append(title, reason, desc);
   if (input) box.append(input);
   row.append(later, go);
   box.append(status, row);

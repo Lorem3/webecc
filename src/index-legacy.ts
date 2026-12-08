@@ -969,6 +969,7 @@ ${messages.emailDataBase64}: ${newLine}
     const fromKey = !!getPirvateKey();
     showSwitchBookmarkDialog({
       title: messages.upgradeDialogTitle,
+      reason: messages.upgradeDialogReason,
       body: fromKey ? messages.upgradeDialogBodyKey : messages.upgradeDialogBody,
       action: messages.upgradeDialogAction,
       later: messages.upgradeDialogLater,
@@ -984,7 +985,7 @@ ${messages.emailDataBase64}: ${newLine}
         if (bookmarkPhrase && phrase) bookmarkPhrase.value = phrase;
         await upgradeLegacyBookmark();
       },
-      onLater: () => showUpgradeReminder(messages.upgradeDialogBody, messages.upgradeDialogAction, () => showLegacyUpgrade()),
+      onLater: () => showUpgradeReminder(messages.upgradeDialogReason + ' ' + messages.upgradeDialogBody, messages.upgradeDialogAction, () => showLegacyUpgrade()),
     });
   }
 

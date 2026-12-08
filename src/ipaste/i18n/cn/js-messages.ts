@@ -10,6 +10,7 @@ export const jsMessages: JsMessages = {
   upgradeFromKey: '这是旧的 25519 书签。请重新生成书签链接，把公钥更新为 P-521。',
   upgradeAction: '重新生成书签链接',
   upgradeDialogTitle: '切换为新书签',
+  upgradeDialogReason: '256 位椭圆曲线近期被要求升级。Curve25519 是 256 位曲线，这条书签需要切换到 P-521。',
   upgradeDialogBody: '这是旧的 25519 书签。请输入密钥，切换为新书签并替换当前链接。接下来会请求 Google 账号授权，并把已有的 Drive 文件夹改成新名字。',
   upgradeDialogBodyKey: '书签里已有密钥。切换为新书签时会请求 Google 账号授权，并把已有的 Drive 文件夹改成新名字。',
   upgradeDialogAction: '切换为新书签',

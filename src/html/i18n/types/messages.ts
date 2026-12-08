@@ -108,6 +108,7 @@ export interface JsMessages {
   upgradeFromKey: string;
   upgradeAction: string;
   upgradeDialogTitle: string;
+  upgradeDialogReason: string;
   upgradeDialogBody: string;
   upgradeDialogBodyKey: string;
   upgradeDialogAction: string;

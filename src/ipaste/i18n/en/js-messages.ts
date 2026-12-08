@@ -10,6 +10,7 @@ export const jsMessages: JsMessages = {
   upgradeFromKey: 'This is an old Curve25519 bookmark. Regenerate the bookmark link to update the public key to P-521.',
   upgradeAction: 'Regenerate bookmark link',
   upgradeDialogTitle: 'Switch to a new bookmark',
+  upgradeDialogReason: '256-bit elliptic curves are now required to be upgraded. Curve25519 is a 256-bit curve, so this bookmark needs to move to P-521.',
   upgradeDialogBody: 'This is an old Curve25519 bookmark. Enter the key to switch to a new bookmark and replace this link. Google account authorization is required so the existing Drive folder can be renamed.',
   upgradeDialogBodyKey: 'This bookmark already has a key. Switching authorizes the Google account and renames the existing Drive folder.',
   upgradeDialogAction: 'Switch to the new bookmark',
