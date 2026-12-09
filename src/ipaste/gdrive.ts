@@ -14,6 +14,12 @@ function escapeDriveQuery(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/** implicit OAuth 弹窗的随机 state（只放在内存里，不写入 localStorage）。 */
+function randomAuthState(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export const GDRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 export function isGDriveFolder(file: { mimeType?: string }): boolean {
@@ -509,6 +515,7 @@ export class GoogleDriveManager {
     onSuccess: (data: any) => void,
     allowedOrigins?: string[] | null,
     existingPopup?: Window | null,
+    expectedState?: string | null,
   ): Promise<void> {
     const origins = new Set(allowedOrigins && allowedOrigins.length ? allowedOrigins : [location.origin]);
     return new Promise<void>((resolve, reject) => {
@@ -526,6 +533,8 @@ export class GoogleDriveManager {
 
       const accept = (data: any) => {
         if (!data || typeof data.type !== 'string') return;
+        // implicit 流程：只接受带有本次随机 state 的结果，忽略其他页面/旧回调发来的消息
+        if (expectedState && data.state !== expectedState) return;
         if (data.type === 'gdrive-auth-success') {
           finish(() => {
             onSuccess(data);
@@ -592,7 +601,8 @@ export class GoogleDriveManager {
   }
 
   private async authorizeImplicitPopup(selectAccount = false, existingPopup?: Window | null): Promise<void> {
-    let popupUrl = `${this.callbackPath}?client_id=${encodeURIComponent(this.clientId)}&scope=${encodeURIComponent('https://www.googleapis.com/auth/drive.file')}`;
+    const authState = randomAuthState();
+    let popupUrl = `${this.callbackPath}?client_id=${encodeURIComponent(this.clientId)}&scope=${encodeURIComponent('https://www.googleapis.com/auth/drive.file')}&state=${encodeURIComponent(authState)}`;
     if (selectAccount) popupUrl += '&prompt=select_account';
     await this.waitForAuthPopup(
       popupUrl,
@@ -602,6 +612,7 @@ export class GoogleDriveManager {
       },
       null,
       existingPopup,
+      authState,
     );
   }
 

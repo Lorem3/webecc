@@ -1528,6 +1528,14 @@ const X25519JS =(function () {
             throw new Error('wrong secret key length');
         var sharedKey = new Uint8Array(32);
         crypto_scalarmult(sharedKey, secretKey, publicKey);
+        // 拒绝全零共享密钥（小阶点），与 Web Crypto 的 X25519 deriveBits 行为一致
+        var acc = 0;
+        for (var i = 0; i < 32; i++)
+            acc |= sharedKey[i];
+        if (acc === 0) {
+            sharedKey.fill(0);
+            throw new Error('X25519 shared key is all zero');
+        }
         return sharedKey;
     }
     /**

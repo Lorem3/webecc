@@ -89,7 +89,15 @@ const X25519 = (function () {
         const bits = await subtle.deriveBits(
             { name: 'X25519', public: pubKey }, privKey, 256
         );
-        return new Uint8Array(bits);
+        const shared = new Uint8Array(bits);
+        // 拒绝全零共享密钥（小阶点）；JS 回退路径在 curve25519.js 中做同样检查
+        let acc = 0;
+        for (let i = 0; i < shared.length; i++) acc |= shared[i];
+        if (shared.length !== 32 || acc === 0) {
+            shared.fill(0);
+            throw new Error('X25519 shared key is all zero');
+        }
+        return shared;
     }
 
     return { generateKeyPair, sharedKey };

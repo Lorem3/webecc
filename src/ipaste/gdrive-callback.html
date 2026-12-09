@@ -100,9 +100,13 @@
         return;
       }
 
+      // 主页面生成的随机 state，原样带回，主页面据此确认这条消息属于本次授权
+      const authState = params.get('state') || '';
+
       function sendToken(token) {
         try {
-          opener.postMessage({ type: 'gdrive-auth-success', token }, '*');
+          // 只发给同源的 opener，不使用 '*'
+          opener.postMessage({ type: 'gdrive-auth-success', token, state: authState }, location.origin);
         } catch (e) {
           showError('Failed to send token to opener: ' + e.message);
           return;

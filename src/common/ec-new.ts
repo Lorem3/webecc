@@ -257,10 +257,13 @@ class EC{
         let mac2:Uint8Array
         mac2 = await this.hmacSha512(hash64.subarray(32,64),macData)
 
+        // 恒定时间比较：比完全部字节再判定
+        let macDiff = 0
         for (let i = 0; i < 32; i++) {
-            if (mac[i] != mac2[i]) {
-                throw "MAC NOT FIT"
-            }
+            macDiff |= mac[i] ^ mac2[i]
+        }
+        if (macDiff !== 0) {
+            throw "MAC NOT FIT"
         }
 
         // 根据 header IV 长度决定 AES 模式：12=GCM, 16=CBC
@@ -405,9 +408,12 @@ class EC{
         macData.set(ssHeader, 0);
         macData.set(tmpPub, ssHeader.length);
         let mac2 = await this.hmacSha512(hash64.subarray(32, 64), macData);
+        // 恒定时间比较：比完全部字节再判定
+        let macDiff = 0;
         for (let i = 0; i < 32; i++) {
-            if (mac[i] != mac2[i]) throw "MAC NOT FIT";
+            macDiff |= mac[i] ^ mac2[i];
         }
+        if (macDiff !== 0) throw "MAC NOT FIT";
         return { streamKey: hash64.subarray(0, 32).slice(), ssHeader: ssHeader.slice(), isZip };
     }
 

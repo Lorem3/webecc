@@ -1483,18 +1483,26 @@ export async function initBookmark(ec: any, state: AppState): Promise<boolean> {
     if (displayData.d1Key) displayData.d1Key = maskKey(displayData.d1Key);
     if (displayData.d1Secret) displayData.d1Secret = maskKey(displayData.d1Secret);
 
-    inputDataElement.innerHTML = `
-      <div class="inputData-header">
-        <span class="inputData-label">${messages.inputDataLabel}</span>
-        <span class="inputData-pubkey">${maskKey(state.G_Input.pubkey)}</span>
-        <span class="inputData-toggle">▶</span>
-      </div>
-      <pre class="inputData-details" style="display:none;margin:0.75rem 0 0;white-space:pre-wrap;word-wrap:break-word;">${JSON.stringify(displayData, null, '\t')}</pre>
-    `;
+    // 书签内容由外部链接带入，全部用 DOM API + textContent 构建，避免当作 HTML 解析
+    inputDataElement.textContent = '';
+    const header = document.createElement('div');
+    header.className = 'inputData-header';
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'inputData-label';
+    labelSpan.textContent = messages.inputDataLabel;
+    const pubkeySpan = document.createElement('span');
+    pubkeySpan.className = 'inputData-pubkey';
+    pubkeySpan.textContent = maskKey(state.G_Input.pubkey);
+    const toggle = document.createElement('span');
+    toggle.className = 'inputData-toggle';
+    toggle.textContent = '▶';
+    header.append(labelSpan, pubkeySpan, toggle);
+    const details = document.createElement('pre');
+    details.className = 'inputData-details';
+    details.style.cssText = 'display:none;margin:0.75rem 0 0;white-space:pre-wrap;word-wrap:break-word;';
+    details.textContent = JSON.stringify(displayData, null, '\t');
+    inputDataElement.append(header, details);
 
-    const header = inputDataElement.querySelector('.inputData-header') as HTMLElement;
-    const details = inputDataElement.querySelector('.inputData-details') as HTMLElement;
-    const toggle = inputDataElement.querySelector('.inputData-toggle') as HTMLElement;
     header.addEventListener('click', () => {
       const open = details.style.display !== 'none';
       details.style.display = open ? 'none' : '';

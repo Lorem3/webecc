@@ -37,14 +37,26 @@ async function deleteD1Record(key: string, timestr: string, secret: string): Pro
   }
 }
 
+/** 4 个大写字母的删除确认码（仅防误点），使用 CSPRNG，拒绝采样避免取模偏差。 */
+function randomConfirmCode(): string {
+  let code = '';
+  const buf = new Uint8Array(8);
+  while (code.length < 4) {
+    crypto.getRandomValues(buf);
+    for (const b of buf) {
+      if (b < 234 && code.length < 4) code += String.fromCharCode(65 + (b % 26)); // 234 = 9 * 26
+    }
+  }
+  return code;
+}
+
 async function handleHistoryDelete(ec: any, state: any, item: HistoryItem, div: HTMLElement) {
   if (!state.G_Input?.pubkey || !state.G_Input?.salt) {
     setErrMsg(messages.errNeedBookmark);
     return;
   }
   const confirmDetail = `${formatTime(item.timeString)}${item.note ? '\n' + item.note : ''}`;
-  let code = '';
-  for (let i = 0; i < 4; i++) code += String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  const code = randomConfirmCode();
   const ans = prompt(`${messages.historyDeleteConfirm}\n\n${confirmDetail}\n\n${messages.historyDeleteCode}: ${code}`);
   if (ans === null) return;
   if (ans.trim().toUpperCase() !== code) {
@@ -168,14 +180,29 @@ function renderHistoryList(ec: any, state: any, items: HistoryItem[]) {
     const expireStr = formatExpire(item.timeString, item.expire);
     const div = document.createElement('div');
     div.className = 'history-item';
-    div.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <div class="history-item-time">${formatTime(item.timeString)}</div>
-        <button class="history-item-del" type="button" title="${messages.historyDelete}" aria-label="${messages.historyDelete}">✕</button>
-      </div>
-      <div class="history-item-note">${item.note || '(no note)'}</div>
-      ${expireStr ? `<div class="history-item-expire">过期: ${expireStr}</div>` : ''}
-    `;
+    // note 来自云端记录，用 textContent 写入，避免当作 HTML 解析
+    const topRow = document.createElement('div');
+    topRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
+    const timeEl = document.createElement('div');
+    timeEl.className = 'history-item-time';
+    timeEl.textContent = formatTime(item.timeString);
+    const delBtnEl = document.createElement('button');
+    delBtnEl.className = 'history-item-del';
+    delBtnEl.type = 'button';
+    delBtnEl.title = messages.historyDelete;
+    delBtnEl.setAttribute('aria-label', messages.historyDelete);
+    delBtnEl.textContent = '✕';
+    topRow.append(timeEl, delBtnEl);
+    const noteEl = document.createElement('div');
+    noteEl.className = 'history-item-note';
+    noteEl.textContent = item.note || '(no note)';
+    div.append(topRow, noteEl);
+    if (expireStr) {
+      const expireEl = document.createElement('div');
+      expireEl.className = 'history-item-expire';
+      expireEl.textContent = `过期: ${expireStr}`;
+      div.appendChild(expireEl);
+    }
     div.onclick = () => handleHistoryClick(ec, state, item, div);
     const delBtn = div.querySelector('.history-item-del') as HTMLButtonElement;
     delBtn.onclick = (e) => {

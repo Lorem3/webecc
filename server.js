@@ -37,9 +37,29 @@ const hostname = '127.0.0.1';
 const port = 3000;
 
 // Create Server
+const wwwRoot = path.resolve(process.cwd(), 'www');
+
+function isInsideWww(fileName) {
+  const rel = path.relative(wwwRoot, fileName);
+  return rel === '' || !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel));
+}
+
 const server = http.createServer((req, res) => {
-  var uri = url.parse(req.url).pathname;
-  var fileName = path.join(process.cwd(), 'www', unescape(uri)); // www directory + uri
+  var uri;
+  try {
+    uri = decodeURIComponent(url.parse(req.url).pathname);
+  } catch (e) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    res.end('400 Bad Request\n');
+    return;
+  }
+  // 解析后必须仍在 www 目录内（防止 ..%2f 之类的编码路径穿越）
+  var fileName = path.resolve(wwwRoot, '.' + uri); // www directory + uri
+  if (uri.includes('\0') || !isInsideWww(fileName)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('403 Forbidden\n');
+    return;
+  }
   console.log('Loading ' + uri);
   var stats;
 

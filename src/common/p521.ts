@@ -291,6 +291,9 @@ const P521 = (function () {
     /** Already-reduced scalar. The returned scalar is a copy. */
     async function keyPairFromScalar(scalar: Uint8Array): Promise<{ public: Uint8Array; scalar: Uint8Array }> {
         if (scalar.length !== SCALAR_LEN) throw "p521 private key must be 66 bytes";
+        // 导入的标量必须在 [1, n-1]；不静默归约成另一个密钥
+        const k = bytesToBig(scalar);
+        if (k === 0n || k >= N) throw "p521 private key scalar out of range";
         const copy = scalar.slice();
         const pub = await publicFromScalar(copy);
         return { public: pub, scalar: copy };

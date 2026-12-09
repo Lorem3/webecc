@@ -249,10 +249,13 @@ class EC{
             blake2b.blake2bUpdate(b2b,macData)
             mac2 = blake2b.blake2bFinal(b2b)
         }
+        // 恒定时间比较：比完全部字节再判定
+        let macDiff = 0
         for (let i = 0; i < 32; i++) {
-            if (mac[i] != mac2[i]) {
-                throw "MAC NOT FIT"
-            }
+            macDiff |= mac[i] ^ mac2[i]
+        }
+        if (macDiff !== 0) {
+            throw "MAC NOT FIT"
         }
 
 

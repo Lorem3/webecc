@@ -1074,7 +1074,15 @@ ${messages.emailDataBase64}: ${newLine}
         const item = document.createElement('div');
         item.style.cssText = 'padding:10px 12px;border:1px solid #e3e6ea;border-radius:8px;cursor:pointer;margin-bottom:6px;transition:background-color 0.15s';
         const date = new Date(f.modifiedTime).toLocaleString();
-        item.innerHTML = `<div style="font-size:0.875rem;font-weight:500;color:#333">${f.description || f.name}</div><div style="font-size:0.75rem;color:#999;margin-top:2px">${date}</div>`;
+        // Drive 文件的 description / name 来自外部，用 textContent 写入，避免当作 HTML 解析
+        const nameEl = document.createElement('div');
+        nameEl.style.cssText = 'font-size:0.875rem;font-weight:500;color:#333';
+        nameEl.textContent = f.description || f.name;
+        const dateEl = document.createElement('div');
+        dateEl.style.cssText = 'font-size:0.75rem;color:#999;margin-top:2px';
+        dateEl.textContent = date;
+        item.appendChild(nameEl);
+        item.appendChild(dateEl);
         item.onmouseenter = () => { item.style.background = '#f5f7fa'; };
         item.onmouseleave = () => { item.style.background = ''; };
         item.onclick = async () => {
@@ -1409,18 +1417,26 @@ ${messages.emailDataBase64}: ${newLine}
         if (displayData.d1Key) displayData.d1Key = maskKey(displayData.d1Key);
         if (displayData.d1Secret) displayData.d1Secret = maskKey(displayData.d1Secret);
 
-        inputDataElement.innerHTML = `
-          <div class="inputData-header">
-            <span class="inputData-label">${messages.inputDataLabel}</span>
-            <span class="inputData-pubkey">${maskKey(G_Input.pubkey)}</span>
-            <span class="inputData-toggle">▶</span>
-          </div>
-          <pre class="inputData-details" style="display:none;margin:0.75rem 0 0;white-space:pre-wrap;word-wrap:break-word;">${JSON.stringify(displayData, null, '\t')}</pre>
-        `;
+        // 书签内容由外部链接带入，全部用 DOM API + textContent 构建，避免当作 HTML 解析
+        inputDataElement.textContent = '';
+        const header = document.createElement('div');
+        header.className = 'inputData-header';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'inputData-label';
+        labelSpan.textContent = messages.inputDataLabel;
+        const pubkeySpan = document.createElement('span');
+        pubkeySpan.className = 'inputData-pubkey';
+        pubkeySpan.textContent = maskKey(G_Input.pubkey);
+        const toggle = document.createElement('span');
+        toggle.className = 'inputData-toggle';
+        toggle.textContent = '▶';
+        header.append(labelSpan, pubkeySpan, toggle);
+        const details = document.createElement('pre');
+        details.className = 'inputData-details';
+        details.style.cssText = 'display:none;margin:0.75rem 0 0;white-space:pre-wrap;word-wrap:break-word;';
+        details.textContent = JSON.stringify(displayData, null, '\t');
+        inputDataElement.append(header, details);
 
-        const header = inputDataElement.querySelector('.inputData-header') as HTMLElement;
-        const details = inputDataElement.querySelector('.inputData-details') as HTMLElement;
-        const toggle = inputDataElement.querySelector('.inputData-toggle') as HTMLElement;
         header.addEventListener('click', () => {
           const open = details.style.display !== 'none';
           details.style.display = open ? 'none' : '';
@@ -1516,14 +1532,26 @@ ${messages.emailDataBase64}: ${newLine}
     }
   }
 
+  /** 4 个大写字母的删除确认码（仅防误点），使用 CSPRNG，拒绝采样避免取模偏差。 */
+  function randomConfirmCode(): string {
+    let code = '';
+    const buf = new Uint8Array(8);
+    while (code.length < 4) {
+      crypto.getRandomValues(buf);
+      for (const b of buf) {
+        if (b < 234 && code.length < 4) code += String.fromCharCode(65 + (b % 26)); // 234 = 9 * 26
+      }
+    }
+    return code;
+  }
+
   async function handleHistoryDelete(item: HistoryItem, div: HTMLElement) {
     if (!G_Input?.pubkey || !G_Input?.salt) {
       setErrMsg(messages.errNeedBookmark);
       return;
     }
     const confirmDetail = `${formatTime(item.timeString)}${item.note ? '\n' + item.note : ''}`;
-    let code = '';
-    for (let i = 0; i < 4; i++) code += String.fromCharCode(65 + Math.floor(Math.random() * 26));
+    const code = randomConfirmCode();
     const ans = prompt(`${messages.historyDeleteConfirm}\n\n${confirmDetail}\n\n${messages.historyDeleteCode}: ${code}`);
     if (ans === null) return;
     if (ans.trim().toUpperCase() !== code) {
@@ -1617,14 +1645,29 @@ ${messages.emailDataBase64}: ${newLine}
       const expireStr = formatExpire(item.timeString, item.expire);
       const div = document.createElement('div');
       div.className = 'history-item';
-      div.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <div class="history-item-time">${formatTime(item.timeString)}</div>
-          <button class="history-item-del" type="button" title="${messages.historyDelete}" aria-label="${messages.historyDelete}">✕</button>
-        </div>
-        <div class="history-item-note">${item.note || '(no note)'}</div>
-        ${expireStr ? `<div class="history-item-expire">过期: ${expireStr}</div>` : ''}
-      `;
+      // note 来自云端记录，用 textContent 写入，避免当作 HTML 解析
+      const topRow = document.createElement('div');
+      topRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
+      const timeEl = document.createElement('div');
+      timeEl.className = 'history-item-time';
+      timeEl.textContent = formatTime(item.timeString);
+      const delBtnEl = document.createElement('button');
+      delBtnEl.className = 'history-item-del';
+      delBtnEl.type = 'button';
+      delBtnEl.title = messages.historyDelete;
+      delBtnEl.setAttribute('aria-label', messages.historyDelete);
+      delBtnEl.textContent = '✕';
+      topRow.append(timeEl, delBtnEl);
+      const noteEl = document.createElement('div');
+      noteEl.className = 'history-item-note';
+      noteEl.textContent = item.note || '(no note)';
+      div.append(topRow, noteEl);
+      if (expireStr) {
+        const expireEl = document.createElement('div');
+        expireEl.className = 'history-item-expire';
+        expireEl.textContent = `过期: ${expireStr}`;
+        div.appendChild(expireEl);
+      }
       div.onclick = () => handleHistoryClick(item, div);
       const delBtn = div.querySelector('.history-item-del') as HTMLButtonElement;
       delBtn.onclick = (e) => {
