@@ -255,7 +255,8 @@ const App = (function () {
 
   function maskKey(key: string): string {
     if (key.length <= 6) return key;
-    return key.slice(0, 3) + '*'.repeat(key.length - 6) + key.slice(-3);
+    const stars = Math.min(key.length - 6, 5);
+    return key.slice(0, 3) + '*'.repeat(stars) + key.slice(-3);
   }
 
   let currentKdf: { ver: string; hash: string; iterations: number } | undefined;

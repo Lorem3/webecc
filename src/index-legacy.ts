@@ -1121,7 +1121,7 @@ ${messages.emailDataBase64}: ${newLine}
       let inputDataElement = document.getElementById("inputData")!;
       inputDataElement.style.display = 'block'
       const displayData = { ...G_Input, legacy: G_Input.legacy ? { ...G_Input.legacy } : undefined };
-      const mask = (k: string) => k.length <= 6 ? k : k.slice(0, 3) + "*".repeat(k.length - 6) + k.slice(-3);
+      const mask = (k: string) => k.length <= 6 ? k : k.slice(0, 3) + "*".repeat(Math.min(k.length - 6, 5)) + k.slice(-3);
       if (displayData.legacy?.pubEnc) displayData.legacy.pubEnc = mask(displayData.legacy.pubEnc);
       if (displayData.legacy?.d1Key) displayData.legacy.d1Key = mask(displayData.legacy.d1Key);
       if (displayData.legacy?.d1Secret) displayData.legacy.d1Secret = mask(displayData.legacy.d1Secret);
