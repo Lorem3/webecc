@@ -66,4 +66,10 @@ export const htmlMessages: HtmlMessages = {
   fileLockedLabel: 'File Encrypted',
   pickFolder: 'Choose folder',
   dropOverlayHint: 'Drop folder or files to upload',
+  localNote: 'Stays on this device',
+  cloudOpenNote: 'This page makes no network request. The action opens a new window for you to confirm.',
+  computePrivkey: 'Derive private key',
+  privkeyMatched: 'Private key matches',
+  plainLabel: 'Plaintext',
+  historyEmpty: 'Saved ciphertext will show up here.',
 };

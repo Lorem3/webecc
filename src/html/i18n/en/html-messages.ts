@@ -89,4 +89,10 @@ export const htmlMessages: HtmlMessages = {
   gdriveFolderLabel: 'Folder',
   gdriveFolderPlaceholder: 'Optional, e.g. a/b',
   gdriveNote: 'Data stored in your Google Drive. Suitable for large files > 250KB.',
+  localNote: 'Stays on this device',
+  cloudOpenNote: 'This page makes no network request. The action opens a new window for you to confirm.',
+  historyEmpty: 'Open a bookmark to list ciphertext stored in the cloud.',
+  legacyNeedBookmarkTitle: 'Open this page from a bookmark',
+  legacyNeedBookmarkBody: 'This page needs a bookmark link that includes the hash data.',
+  legacyNeedBookmarkLink: 'Go to the main page to make a bookmark',
 };

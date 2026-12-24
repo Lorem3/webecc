@@ -64,6 +64,12 @@ export interface HtmlMessages {
   fileLockedLabel: string;
   pickFolder: string;
   dropOverlayHint: string;
+  localNote: string;
+  cloudOpenNote: string;
+  computePrivkey: string;
+  privkeyMatched: string;
+  plainLabel: string;
+  historyEmpty: string;
 }
 
 export interface JsMessages {

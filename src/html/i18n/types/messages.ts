@@ -87,6 +87,12 @@ export interface HtmlMessages {
   gdriveFolderLabel: string;
   gdriveFolderPlaceholder: string;
   gdriveNote: string;
+  localNote: string;
+  cloudOpenNote: string;
+  historyEmpty: string;
+  legacyNeedBookmarkTitle: string;
+  legacyNeedBookmarkBody: string;
+  legacyNeedBookmarkLink: string;
 }
 
 export interface JsMessages {

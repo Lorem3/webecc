@@ -66,4 +66,10 @@ export const htmlMessages: HtmlMessages = {
   fileLockedLabel: '文件已加密',
   pickFolder: '选择文件夹',
   dropOverlayHint: '松开以上传文件夹或文件',
+  localNote: '运算留在这台设备上',
+  cloudOpenNote: '本页面不发生网络请求，点击后打开新窗口，需要手动确认操作。',
+  computePrivkey: '计算私钥',
+  privkeyMatched: '私钥匹配成功',
+  plainLabel: '明文',
+  historyEmpty: '保存后，这里会列出云端密文。',
 };

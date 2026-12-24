@@ -89,4 +89,10 @@ export const htmlMessages: HtmlMessages = {
   gdriveFolderLabel: '文件夹',
   gdriveFolderPlaceholder: '可选，如 a/b',
   gdriveNote: '数据保存在您的 Google Drive，适合大文件 > 250KB',
+  localNote: '运算留在这台设备上',
+  cloudOpenNote: '本页面不发生网络请求，点击后打开新窗口，需要手动确认操作。',
+  historyEmpty: '打开书签后，这里会列出云端密文。',
+  legacyNeedBookmarkTitle: '请先通过书签访问',
+  legacyNeedBookmarkBody: '本页面需要通过包含 hash data 的书签链接访问。',
+  legacyNeedBookmarkLink: '前往主页生成书签',
 };

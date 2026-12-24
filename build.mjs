@@ -228,6 +228,7 @@ function replaceI18n(html, messages) {
 
 function cssMin(lang) {
   mkdirp(`www/${lang}/css`);
+  cp('css/readme.css', `www/${lang}/css/readme.css`);
   if (isDev) {
     cp('css/style.css', `www/${lang}/css/style.min.css`);
     console.log(`  cssMin(${lang}) skipped (dev)`);
@@ -437,6 +438,9 @@ async function buildIPastePages(lang) {
   const outDir = `www/ipaste/${lang}`;
   mkdirp(outDir);
   const messages = await loadHtmlMessagesForPath(`src/ipaste/i18n/${lang}/html-messages.ts`);
+
+  mkdirp(path.join(outDir, 'css'));
+  cp('css/readme.css', path.join(outDir, 'css/readme.css'));
 
   let html = fs.readFileSync('src/ipaste/index.html', 'utf8');
   html = replaceI18n(html, messages);

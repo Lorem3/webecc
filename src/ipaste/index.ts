@@ -327,10 +327,10 @@ const App = (function () {
           bmGenTitleEl.textContent = checked ? htmlMessages.bmGenTitlePrivkey : htmlMessages.bmGenTitle;
         }
         if (btnAutofetch) {
-          btnAutofetch.style.backgroundColor = checked ? '#e74c3c' : '#45b787';
+          btnAutofetch.style.backgroundColor = checked ? '#B4532A' : '#1F4E5F';
         }
         if (btnPage) {
-          btnPage.style.backgroundColor = checked ? '#e74c3c' : '#1a1a1d';
+          btnPage.style.backgroundColor = checked ? '#B4532A' : '#1A2332';
         }
       }
 
