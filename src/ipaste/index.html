@@ -14,7 +14,7 @@
 
 <body>
   <div class="contain">
-    <h1 class="page-title"><a href="./index.html">{{i18n:pageTitle}}</a> <span class="page-badge">{{i18n:pageSubtitle}}</span><div class="lang-switcher" id="langSwitcher"></div></h1>
+    <h1 class="page-title"><span class="page-title-main"><a href="./index.html">{{i18n:pageTitle}}</a> <span class="page-badge">{{i18n:pageSubtitle}}</span></span><div class="lang-switcher" id="langSwitcher"></div></h1>
     <p class="local-note">{{i18n:localNote}}</p>
 
     <section class="usage-section">
@@ -111,15 +111,15 @@
         <span>{{i18n:fileLockedLabel}}</span>
       </div>
       <div id="syncStatus">{{i18n:syncStatusReady}}</div>
+      <div class="btn-group">
+        <button type="button" id="encryptBtn" class="btn"><span class="btnTitle">{{i18n:btnEncrypt}}</span></button>
+        <button type="button" id="decryptBtn" class="btn-secondary"><span class="btnTitle">{{i18n:btnDecrypt}}</span></button>
+      </div>
       <p class="hint">{{i18n:cloudOpenNote}}</p>
       <div class="btn-group">
         <button type="button" id="saveToCloudflare" class="btn"><span class="btnTitle">{{i18n:btnSave}}</span></button>
         <button type="button" id="restoreFromCloudflare" class="btn-secondary"><span class="btnTitle">{{i18n:btnLoad}}</span></button>
         <button type="button" id="loadLatest" class="btn-secondary"><span class="btnTitle">{{i18n:btnLoadLatest}}</span></button>
-      </div>
-      <div class="btn-group">
-        <button type="button" id="encryptBtn" class="btn"><span class="btnTitle">{{i18n:btnEncrypt}}</span></button>
-        <button type="button" id="decryptBtn" class="btn-secondary"><span class="btnTitle">{{i18n:btnDecrypt}}</span></button>
       </div>
     </section>
 

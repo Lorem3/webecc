@@ -15,7 +15,7 @@
 <body>
   <div class="page-wrap">
   <div class="contain">
-    <h1 class="page-title"><a href="./index.html">{{i18n:pageTitle}}</a> <span class="page-badge">{{i18n:pageSubtitle}}</span><div class="lang-switcher" id="langSwitcher"></div></h1>
+    <h1 class="page-title"><span class="page-title-main"><a href="./index.html">{{i18n:pageTitle}}</a> <span class="page-badge">{{i18n:pageSubtitle}}</span></span><div class="lang-switcher" id="langSwitcher"></div></h1>
     <p class="local-note">{{i18n:localNote}}</p>
 
     <div id="inputData"></div>
@@ -73,20 +73,18 @@
       <div id="syncStatus">{{i18n:syncStatusReady}}</div>
       <div id="gdriveToast"></div>
       <div class="btn-group">
-        <button type="button" id="saveToCloudflare" class="btn"><span class="btnTitle">{{i18n:btnSave}}</span></button>
-        <button type="button" id="restoreFromCloudflare" class="btn-secondary"><span class="btnTitle">{{i18n:btnLoad}}</span></button>
-      </div>
-      <div class="btn-group">
         <button type="button" id="encryptBtn" class="btn"><span class="btnTitle">{{i18n:btnEncrypt}}</span></button>
         <button type="button" id="decryptBtn" class="btn-secondary"><span class="btnTitle">{{i18n:btnDecrypt}}</span></button>
       </div>
+      <div class="btn-group">
+        <button type="button" id="saveToCloudflare" class="btn"><span class="btnTitle">{{i18n:btnSave}}</span></button>
+        <button type="button" id="restoreFromCloudflare" class="btn-secondary"><span class="btnTitle">{{i18n:btnLoad}}</span></button>
+      </div>
     </section>
 
-    <section class="section-card">
-      <h2>
-        <span class="gdrive-switch">{{i18n:gdriveTitle}}</span>
-        <span class="gdrive-email"></span>
-      </h2>
+    <details class="fold section-card">
+      <summary>{{i18n:gdriveTitle}} <span class="gdrive-email"></span></summary>
+      <p class="hint"><span class="gdrive-switch">{{i18n:gdriveTitle}}</span></p>
       <p class="hint">{{i18n:gdriveNote}}</p>
       <div class="field">
         <label class="title" for="gdriveFolder">{{i18n:gdriveFolderLabel}}</label>
@@ -100,7 +98,7 @@
         <button type="button" id="saveToGDrive" class="btn"><span class="btnTitle">{{i18n:btnSaveGdrive}}</span></button>
       </div>
       <div id="gdriveProgress" class="gdrive-progress" style="display:none"><div class="gdrive-progress-bar"></div></div>
-    </section>
+    </details>
 
     <details class="fold section-card">
       <summary>{{i18n:aboutTitle}}</summary>
@@ -124,6 +122,8 @@
   </div>
 
   <div class="history-panel">
+    <button type="button" class="history-sheet-bar" aria-expanded="false">{{i18n:historyTitle}}</button>
+    <div class="history-sheet-body">
     <section class="history-section">
       <div class="history-section-header">
         <h3>{{i18n:historyTitle}}</h3>
@@ -145,8 +145,22 @@
         <div class="history-empty">{{i18n:gdriveStatusReady}}</div>
       </div>
     </section>
+    </div>
   </div>
   </div>
+  <script>
+    (function () {
+      var mq = window.matchMedia('(max-width: 768px)');
+      document.querySelectorAll('.history-sheet-bar').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (!mq.matches) return;
+          var panel = btn.closest('.history-panel');
+          var open = panel.classList.toggle('is-open');
+          btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+      });
+    })();
+  </script>
   <input id="folderPicker" type="file" multiple webkitdirectory style="display:none" />
   <div id="dropOverlay" class="drop-overlay" style="display:none">{{i18n:dropOverlayHint}}</div>
   <script src="js/app.js"></script>
