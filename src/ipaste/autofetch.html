@@ -122,8 +122,6 @@
   </div>
 
   <div class="history-panel">
-    <button type="button" class="history-sheet-bar" aria-expanded="false">{{i18n:historyTitle}}</button>
-    <div class="history-sheet-body">
     <section class="history-section">
       <div class="history-section-header">
         <h3>{{i18n:historyTitle}}</h3>
@@ -145,22 +143,8 @@
         <div class="history-empty">{{i18n:gdriveStatusReady}}</div>
       </div>
     </section>
-    </div>
   </div>
   </div>
-  <script>
-    (function () {
-      var mq = window.matchMedia('(max-width: 768px)');
-      document.querySelectorAll('.history-sheet-bar').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          if (!mq.matches) return;
-          var panel = btn.closest('.history-panel');
-          var open = panel.classList.toggle('is-open');
-          btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        });
-      });
-    })();
-  </script>
   <input id="folderPicker" type="file" multiple webkitdirectory style="display:none" />
   <div id="dropOverlay" class="drop-overlay" style="display:none">{{i18n:dropOverlayHint}}</div>
   <script src="js/app.js"></script>
